@@ -2,8 +2,16 @@
 ## Данж 1 — «Подземелье замка» (шаг 15): 4 БОЛЬШИХ тематических этажа.
 ## Шаг 17: коридоры шириной 3 в обеих осях и проход в зал босса шириной 3 —
 ## в них можно обойти встречного врага и кайтить (герой 95, все враги ниже).
-## Карта 64x48, комнат 10–13, врагов на этаж 7–13 (плюс элитные «чемпионы»
-## и хранитель сокровищницы).
+## Шаг 34: карта 112x84 (площадь ~3 раза больше прежней 64x48 — выход
+## искать заметно труднее), комнат 18–24, врагов на этаж 11–21 (плюс
+## элитные «чемпионы» и хранитель сокровищницы), сундуков 8–11.
+## Шаг 34: ЗАПЕРТЫЕ КОМНАТЫ — на каждом этаже 1–3 комнаты герметизируются
+## кольцом стен с одной дверью «D». Дверь открывает ОДНОРАЗОВЫЙ ключ
+## (key_door): падает из бочек/ящиков, сундуков и с врагов; подходит
+## к ЛЮБОЙ двери и остаётся в сумке при переходе между этажами.
+## Внутри запертой комнаты — награда: сундук, реквизит и элитный
+## «хранитель». Комната не запирается, если герметизация рвёт связность
+## этажа (проверка BFS) — путь к выходу никогда не блокируется.
 ## Данж 2 — «Скит Пустоты» (шаг 16): открывается после победы над демоном
 ## в данже 1 (дверь 2 замка). 4 этажа, население — КУЛЬТИСТЫ (5 видов):
 ## послушник, фанатик, тяжеловес, чтец (колдун), старейшина (колдун).
@@ -281,8 +289,22 @@ const BOSS_4: Dictionary = {
 # ------------------------------------------------------- этажи и темы (шаги 15/20)
 
 const FLOORS := 4
-const MAP_W := 64
-const MAP_H := 48
+## Шаг 42: этаж увеличен ПРИМЕРНО ВДВОЕ по ДОСТУПНОЙ площади (не «пустая
+## карта»): сетка 160x118 (было 112x84 — x2.0 клеток), комнаты крупнее
+## (13–26 x 10–17 вместо 10–20 x 8–13), их больше (18–24 вместо 14–18).
+## Игровой пол растёт с ~4.9k до ~10k клеток — проверяется тестом по seed.
+const MAP_W := 160
+const MAP_H := 118
+## Шаг 34: декор (паутина/кости/кровь/свечение) масштабируется с площадью,
+## чтобы плотность декора не упала втрое.
+## Шаг 42: карта вдвое больше по полу — декора x1.7, чтобы крупные
+## комнаты и коридоры не выглядели пусто (было 3).
+const DECOR_SCALE := 5
+## Шаг 34: врагов на этаж больше не в 3 раза (иначе мясо), а в ~1.6 —
+## этажи крупнее, но проходимыми.
+## Шаг 42: пол этажа вдвое больше — врагов ~1.9x базы (умеренно: плотность
+## на единицу площади даже чуть ниже прежней, бой не «пустует» в залах).
+const FOE_SCALE := 1.9
 
 ## Тема этажа: тайлы стен/полов из атласа, цвет «воздуха» (CanvasModulate),
 ## плотность декора (паутина/кости/кровь/свечение), пул врагов и их число.
@@ -292,9 +314,10 @@ const THEMES: Array[Dictionary] = [
     {
         "id": "catacombs", "name": "Смрадные катакомбы",
         "wall": Vector2i(2, 0),
+        "var_row": 10,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(0, 1), Vector2i(1, 1), Vector2i(4, 1)],
         "glow": Vector2i(5, 2),
-        "canvas": Color(0.8, 0.86, 0.79),
+        "canvas": Color(0.83, 0.85, 0.85),
         "webs": 26, "bones": 10, "blood": 10, "glow_n": 16,
         "pool": ["spider", "snake"],
         "foes_min": 7, "foes_max": 9,
@@ -303,9 +326,10 @@ const THEMES: Array[Dictionary] = [
     {
         "id": "void_halls", "name": "Пустотные чертоги",
         "wall": Vector2i(3, 0),
+        "var_row": 11,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(0, 1), Vector2i(5, 1), Vector2i(1, 1)],
         "glow": Vector2i(6, 2),
-        "canvas": Color(0.79, 0.76, 0.9),
+        "canvas": Color(0.8, 0.79, 0.89),
         "webs": 8, "bones": 8, "blood": 8, "glow_n": 18,
         "pool": ["cosmic_spider", "undead_bum"],
         "foes_min": 8, "foes_max": 10,
@@ -314,9 +338,10 @@ const THEMES: Array[Dictionary] = [
     {
         "id": "ossuary", "name": "Костяная обитель",
         "wall": Vector2i(4, 0),
+        "var_row": 12,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(0, 1), Vector2i(6, 1), Vector2i(1, 1)],
         "glow": Vector2i(7, 2),
-        "canvas": Color(0.85, 0.84, 0.8),
+        "canvas": Color(0.85, 0.85, 0.85),
         "webs": 4, "bones": 30, "blood": 10, "glow_n": 10,
         "pool": ["undead_bum", "undead_knight", "undead_sorcerer"],
         "foes_min": 9, "foes_max": 12,
@@ -325,9 +350,10 @@ const THEMES: Array[Dictionary] = [
     {
         "id": "crimson_lair", "name": "Багровое логово",
         "wall": Vector2i(5, 0),
+        "var_row": 13,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(0, 1), Vector2i(7, 1), Vector2i(1, 1)],
         "glow": Vector2i(0, 3),
-        "canvas": Color(0.9, 0.79, 0.75),
+        "canvas": Color(0.86, 0.82, 0.82),
         "webs": 0, "bones": 8, "blood": 24, "glow_n": 14,
         "pool": ["demon_swordsman", "demon_sorcerer"],
         "foes_min": 10, "foes_max": 13,
@@ -341,9 +367,10 @@ const THEMES_2: Array[Dictionary] = [
     {
         "id": "cult_cells", "name": "Шёпотущие кельи",
         "wall": Vector2i(6, 0),
+        "var_row": 14,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(2, 4), Vector2i(0, 1), Vector2i(1, 1)],
         "glow": Vector2i(6, 4),
-        "canvas": Color(0.84, 0.82, 0.87),
+        "canvas": Color(0.85, 0.84, 0.89),
         "webs": 6, "bones": 6, "blood": 6, "glow_n": 12,
         "pool": ["cultist_acolyte", "cultist_fanatic"],
         "foes_min": 7, "foes_max": 9,
@@ -352,9 +379,10 @@ const THEMES_2: Array[Dictionary] = [
     {
         "id": "light_halls", "name": "Зал свечений",
         "wall": Vector2i(7, 0),
+        "var_row": 15,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(3, 4), Vector2i(0, 1), Vector2i(1, 1)],
         "glow": Vector2i(7, 4),
-        "canvas": Color(0.81, 0.77, 0.9),
+        "canvas": Color(0.81, 0.8, 0.89),
         "webs": 4, "bones": 4, "blood": 8, "glow_n": 20,
         "pool": ["cultist_acolyte", "cultist_fanatic", "cultist_chanter"],
         "foes_min": 8, "foes_max": 10,
@@ -363,9 +391,10 @@ const THEMES_2: Array[Dictionary] = [
     {
         "id": "sacrarium", "name": "Склеп жертв",
         "wall": Vector2i(0, 4),
+        "var_row": 16,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(4, 4), Vector2i(0, 1), Vector2i(1, 1)],
         "glow": Vector2i(0, 5),
-        "canvas": Color(0.86, 0.8, 0.8),
+        "canvas": Color(0.84, 0.82, 0.84),
         "webs": 0, "bones": 22, "blood": 16, "glow_n": 10,
         "pool": ["cultist_chanter", "cultist_guardian", "cultist_fanatic"],
         "foes_min": 9, "foes_max": 12,
@@ -374,9 +403,10 @@ const THEMES_2: Array[Dictionary] = [
     {
         "id": "void_sanctum", "name": "Святилище Пустоты",
         "wall": Vector2i(1, 4),
+        "var_row": 17,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(5, 4), Vector2i(0, 1), Vector2i(1, 1)],
         "glow": Vector2i(1, 5),
-        "canvas": Color(0.78, 0.74, 0.87),
+        "canvas": Color(0.78, 0.77, 0.86),
         "webs": 0, "bones": 6, "blood": 18, "glow_n": 16,
         "pool": ["cultist_guardian", "cultist_elder", "cultist_chanter"],
         "foes_min": 10, "foes_max": 13,
@@ -391,9 +421,10 @@ const THEMES_3: Array[Dictionary] = [
     {
         "id": "drowned_grottos", "name": "Затопленные гроты",
         "wall": Vector2i(0, 6),
+        "var_row": 18,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(2, 6), Vector2i(3, 6), Vector2i(0, 1)],
         "glow": Vector2i(4, 6),
-        "canvas": Color(0.78, 0.86, 0.8),
+        "canvas": Color(0.82, 0.85, 0.85),
         "webs": 4, "bones": 6, "blood": 6, "glow_n": 16,
         "pool": ["deep_one", "tentacle_crawler"],
         "foes_min": 7, "foes_max": 9,
@@ -402,9 +433,10 @@ const THEMES_3: Array[Dictionary] = [
     {
         "id": "forbidden_library", "name": "Библиотека запретных имён",
         "wall": Vector2i(5, 6),
+        "var_row": 19,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(6, 6), Vector2i(7, 6), Vector2i(0, 1)],
         "glow": Vector2i(0, 7),
-        "canvas": Color(0.82, 0.84, 0.82),
+        "canvas": Color(0.84, 0.85, 0.86),
         "webs": 10, "bones": 4, "blood": 4, "glow_n": 14,
         "pool": ["dream_eater", "deep_one", "tentacle_crawler"],
         "foes_min": 8, "foes_max": 10,
@@ -413,9 +445,10 @@ const THEMES_3: Array[Dictionary] = [
     {
         "id": "tentacle_nest", "name": "Гнездо щупалец",
         "wall": Vector2i(1, 7),
+        "var_row": 20,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(2, 7), Vector2i(3, 7), Vector2i(0, 1)],
         "glow": Vector2i(4, 7),
-        "canvas": Color(0.86, 0.8, 0.82),
+        "canvas": Color(0.85, 0.82, 0.86),
         "webs": 0, "bones": 10, "blood": 22, "glow_n": 12,
         "pool": ["tentacle_crawler", "star_spawn", "shoggoth"],
         "foes_min": 9, "foes_max": 12,
@@ -424,9 +457,10 @@ const THEMES_3: Array[Dictionary] = [
     {
         "id": "rlyeh_throne", "name": "Трон Р'льеха",
         "wall": Vector2i(5, 7),
+        "var_row": 21,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(6, 7), Vector2i(7, 7), Vector2i(0, 1)],
         "glow": Vector2i(2, 5),
-        "canvas": Color(0.76, 0.82, 0.78),
+        "canvas": Color(0.79, 0.82, 0.82),
         "webs": 0, "bones": 8, "blood": 18, "glow_n": 18,
         "pool": ["star_spawn", "shoggoth", "dream_eater"],
         "foes_min": 10, "foes_max": 13,
@@ -441,9 +475,10 @@ const THEMES_4: Array[Dictionary] = [
     {
         "id": "blasphemous_grove", "name": "Богохульная роща",
         "wall": Vector2i(0, 8),
+        "var_row": 22,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(2, 8), Vector2i(3, 8), Vector2i(0, 1)],
         "glow": Vector2i(4, 8),
-        "canvas": Color(0.76, 0.84, 0.76),
+        "canvas": Color(0.8, 0.83, 0.82),
         "webs": 4, "bones": 6, "blood": 8, "glow_n": 16,
         "pool": ["night_gaunt", "moon_beast"],
         "foes_min": 7, "foes_max": 9,
@@ -452,9 +487,10 @@ const THEMES_4: Array[Dictionary] = [
     {
         "id": "star_vaults", "name": "Звёздные чертоги",
         "wall": Vector2i(5, 8),
+        "var_row": 23,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(6, 8), Vector2i(7, 8), Vector2i(0, 1)],
         "glow": Vector2i(0, 9),
-        "canvas": Color(0.78, 0.8, 0.9),
+        "canvas": Color(0.81, 0.81, 0.89),
         "webs": 0, "bones": 8, "blood": 6, "glow_n": 18,
         "pool": ["moon_beast", "ghoul_priest"],
         "foes_min": 8, "foes_max": 10,
@@ -463,9 +499,10 @@ const THEMES_4: Array[Dictionary] = [
     {
         "id": "shub_garden", "name": "Сад Шуб-Ниггурат",
         "wall": Vector2i(1, 9),
+        "var_row": 24,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(2, 9), Vector2i(3, 9), Vector2i(0, 1)],
         "glow": Vector2i(4, 9),
-        "canvas": Color(0.82, 0.8, 0.76),
+        "canvas": Color(0.82, 0.81, 0.81),
         "webs": 0, "bones": 10, "blood": 20, "glow_n": 14,
         "pool": ["ghoul_priest", "elder_thing", "tentacle_abomination"],
         "foes_min": 9, "foes_max": 12,
@@ -474,9 +511,10 @@ const THEMES_4: Array[Dictionary] = [
     {
         "id": "black_altar", "name": "Чёрный алтарь",
         "wall": Vector2i(5, 9),
+        "var_row": 25,   # шаг 35: ряд вариантов стен/полов в атласе
         "floors": [Vector2i(6, 9), Vector2i(7, 9), Vector2i(0, 1)],
         "glow": Vector2i(7, 5),
-        "canvas": Color(0.74, 0.72, 0.82),
+        "canvas": Color(0.75, 0.74, 0.82),
         "webs": 0, "bones": 24, "blood": 18, "glow_n": 16,
         "pool": ["elder_thing", "tentacle_abomination", "night_gaunt"],
         "foes_min": 10, "foes_max": 13,
@@ -594,21 +632,27 @@ static func foe_def(foe_id: String) -> Dictionary:
 static func pool_for_floor(floor_num: int, dungeon_id: String = "dungeon_1") -> Array:
     return theme_for_floor(floor_num, dungeon_id).get("pool", ["spider"])
 
-## Сколько врагов на этаже: 7–13 по мере глубины (босс последнего — отдельно).
+## Сколько врагов на этаже (шаг 34: база темы 7–13 умножается на FOE_SCALE
+## — этажи втрое больше, врагов примерно в полтора).
 static func foe_count_for_floor(floor_num: int, dungeon_id: String = "dungeon_1") -> int:
     var theme := theme_for_floor(floor_num, dungeon_id)
-    return randi_range(int(theme.get("foes_min", 7)),
+    var base := randi_range(int(theme.get("foes_min", 7)),
         int(theme.get("foes_max", 9)))
+    return maxi(4, int(round(float(base) * FOE_SCALE)))
 
 # --------------------------------------------------------- генерация этажа
 
 ## Сундуков на этаж (шаг 15; шаг 19 — больше): 3–5 раскиданы по комнатам,
 ## ещё 2 — в сокровищнице (этажи 1–3) или в зале босса (этаж 4). Итого 5–7.
-const CHESTS_MIN := 3
-const CHESTS_MAX := 5
-## Факелов на этаж: по стенам комнат и коридоров.
-const TORCHES_MIN := 10
-const TORCHES_MAX := 14
+## Шаг 34: сундуков на этаж больше (карта втрое крупнее): 6–9 рассыпанных,
+## ещё 2 — в сокровищнице (этажи 1–3) или в зале босса (этаж 4), плюс по
+## одному в каждой запертой комнате.
+const CHESTS_MIN := 9
+const CHESTS_MAX := 14
+## Факелов на этаж: по стенам комнат и коридоров (шаг 34: карта втрое
+## больше — факелов тоже больше; шаг 42: пол вдвое больше — ещё больше).
+const TORCHES_MIN := 34
+const TORCHES_MAX := 46
 
 ## Символы сетки: "#" — стена (твёрдая), "o" — колонна (твёрдая),
 ## "." — каменный пол, "b" — пол с костями, "w" — паутина, "x" — кровь,
@@ -616,7 +660,8 @@ const TORCHES_MAX := 14
 ## "<" — лестница наверх, ">" — лестница вниз, "X" — выход в замок.
 ## Все, кроме "#" и "o", проходимы; спавнить врагов/сундуки можно
 ## только на «чистых полах» (см. _open_floor).
-const SOLID := "#o"
+## Шаг 34: «D» — запертая дверь (твёрдая, пока не открыт ключом).
+const SOLID := "#oD"
 
 ## Сгенерировать этаж floor_num (1..4). Возвращает:
 ## {"grid": Array[String], "spawn": Vector2i, "up": Vector2i,
@@ -640,17 +685,19 @@ static func generate_floor(floor_num: int, boss_present: bool,
         grid.append("#".repeat(MAP_W))
 
     # зал босса: большой прямоугольник + прихожая с лестницей наверх;
-    # обычные этажи: 10–13 комнат
+    # обычные этажи: 18–24 комнаты (шаг 42: карта 160x118)
     var rooms: Array[Rect2i] = []
     var hall := Rect2i(-1, -1, 0, 0)
     var ante := Rect2i(-1, -1, 0, 0)
     if is_boss_floor:
-        hall = Rect2i(21, 5, 22, 14)
+        # шаг 42: зал и прихожая отскейлены под карту 160x118
+        # (было Rect2i(37, 8, 34, 20) и Rect2i(52, 29, 6, 7) под 112x84)
+        hall = Rect2i(56, 10, 46, 26)
         _carve_rect(grid, hall)
-        ante = Rect2i(30, 20, 4, 5)
+        ante = Rect2i(74, 39, 8, 9)
         _carve_rect(grid, ante)
-        # проход из зала в прихожую шириной 3 (шаг 17: кайт)
-        _carve_rect(grid, Rect2i(31, hall.end.y, 3,
+        # проход из зала в прихожую шириной 6 (просторный вход)
+        _carve_rect(grid, Rect2i(76, hall.end.y, 6,
             ante.position.y - hall.end.y))
         rooms.append(hall)
         rooms.append(ante)
@@ -711,17 +758,26 @@ static func generate_floor(floor_num: int, boss_present: bool,
             if String(grid[y][cx]) == ".":
                 _set_cell(grid, Vector2i(cx, y), "p")
 
+    # Шаг 34: ЗАПЕРТЫЕ КОМНАТЫ — после всех вырезов (коридоры уже на месте,
+    # сокровищница залита мозаикой) и до врагов/сундуков: комната
+    # герметизируется кольцом стен с дверью «D», проверяется связность.
+    var locked := _pick_locked_rooms(grid, rooms, spawn, up, down,
+        vault, ante, is_boss_floor)
+    var door_tiles := _door_tiles_of(locked)
+
     # враги: по свободным полам; стартовая комната и прихожая — тихие,
     # сокровищница — территория хранителя, в зале босса — не вплотную
     # к боссу. Элитные чемпионы: хранитель сокровищницы (всегда элита)
     # плюс 0–2 случайных чемпиона.
     var foe_spawns := _pick_foe_spawns(grid, rooms, spawn, down, boss_tile,
-        vault, vault_center, floor_num, is_boss_floor, reserved, dungeon_id)
+        vault, vault_center, floor_num, is_boss_floor, reserved, locked,
+        dungeon_id)
 
-    # сундуки: 2 в сокровищнице (или в зале босса по углам) + 2–3 по этажу
+    # сундуки: 2 в сокровищнице (или в зале босса по углам) + 6–9 по этажу
+    # (шаг 34) + по одному в каждой запертой комнате
     var chest_tiles := _pick_chest_tiles(grid, rooms, spawn, up, down,
         boss_tile, vault, vault_center, foe_spawns, is_boss_floor, hall,
-        reserved)
+        reserved, locked)
 
     # рассыпанный реквизит: бочки/ящики/кристаллы по комнатам и в
     # сокровищнице (жаровни и трон уже стоят). Реквизит ДО факелов:
@@ -729,7 +785,7 @@ static func generate_floor(floor_num: int, boss_present: bool,
     var prop_tiles := hall_props
     prop_tiles.append_array(_pick_prop_tiles(grid, rooms, spawn, up, down,
         boss_tile, chest_tiles, foe_spawns, floor_num,
-        is_boss_floor, hall, vault, reserved))
+        is_boss_floor, hall, vault, reserved, locked))
 
     # факелы: полы у стен, вдали от сундуков и друг от друга
     var torch_tiles := _pick_torch_tiles(grid, spawn, up, down, boss_tile,
@@ -747,7 +803,8 @@ static func generate_floor(floor_num: int, boss_present: bool,
         "foe_spawns": foe_spawns, "chest_tiles": chest_tiles,
         "torch_tiles": torch_tiles, "prop_tiles": prop_tiles,
         "vault_center": vault_center, "boss_tile": boss_tile,
-        "exit_tile": exit_tile}
+        "exit_tile": exit_tile,
+        "locked_rooms": locked, "door_tiles": door_tiles}
 
 ## Проходимый «чистый» пол (можно спавнить врагов, сундуки, декор):
 ## не стена/колонна и не лестница/выход.
@@ -772,17 +829,18 @@ static func _fill_rect(grid: Array[String], rect: Rect2i, symbol: String) -> voi
             if String(grid[t.y][t.x]) == ".":
                 _set_cell(grid, t, symbol)
 
-## Комнаты: 10–13 прямоугольников без пересечений (с зазором 1 тайл);
+## Комнаты: 20–26 БОЛЬШИХ прямоугольника без пересечений (с зазором 1 тайл;
+## шаг 42: размеры 14–28 на 11–18 — крупные боевые залы и средние комнаты;
 ## avoid — уже занятые залы (зал босса и прихожая на 4-м этаже).
 static func _carve_rooms(grid: Array[String], avoid: Array[Rect2i] = []) \
         -> Array[Rect2i]:
     var rooms: Array[Rect2i] = []
-    var want := randi_range(10, 13)
+    var want := randi_range(20, 26)
     var guard := 0
-    while rooms.size() < want and guard < 600:
+    while rooms.size() < want and guard < 5000:
         guard += 1
-        var w := randi_range(6, 13)
-        var h := randi_range(5, 9)
+        var w := randi_range(14, 28)
+        var h := randi_range(11, 18)
         var x := randi_range(1, MAP_W - w - 1)
         var y := randi_range(1, MAP_H - h - 1)
         var room := Rect2i(x, y, w, h)
@@ -818,10 +876,10 @@ static func _farthest_room(rooms: Array[Rect2i], from: Vector2i) -> Rect2i:
             best = rooms[i]
     return best
 
-## Соединить комнаты последовательными Г-образными коридорами шириной 3
-## (шаг 17: в коридоре 3 тайлов — 48 px в свету — герой, круг ~10 px,
-## обходит встречного врага и отступает для кайтинга; ширина 2 не давала
-## разойтись) плюс пара случайных петель, чтобы карта не была тупиковой
+## Соединить комнаты последовательными Г-образными коридорами ШИРИНОЙ 5
+## (шаг 41: основных маршрутов стало вдвое больше места — герой, несколько
+## врагов и призывы расходятся в коридоре свободно, в коридоре 5 тайлов
+## ~80 px в свету) плюс пара случайных петель, чтобы карта не была тупиковой
 ## цепочкой.
 static func _connect_rooms(grid: Array[String], rooms: Array[Rect2i]) -> void:
     for i in range(1, rooms.size()):
@@ -829,7 +887,7 @@ static func _connect_rooms(grid: Array[String], rooms: Array[Rect2i]) -> void:
         var b := _room_center(rooms[i])
         _carve_l_corridor(grid, a, b)
     if rooms.size() >= 4:
-        var extra := randi_range(2, 4)
+        var extra := randi_range(3, 6)
         for i in range(extra):
             var a := _room_center(rooms[randi() % rooms.size()])
             var b := _room_center(rooms[randi() % rooms.size()])
@@ -839,14 +897,14 @@ static func _connect_rooms(grid: Array[String], rooms: Array[Rect2i]) -> void:
 static func _carve_l_corridor(grid: Array[String], a: Vector2i, b: Vector2i) -> void:
     var x := a.x
     var y := a.y
-    # горизонтальный ход: три клетки по вертикали (ширина 3)
+    # горизонтальный ход: ПЯТЬ клеток по вертикали (ширина 5 — шаг 41)
     while x != b.x:
         _carve_strip_h(grid, x, y)
         if x < b.x:
             _carve_strip_h(grid, x + 1, y)
         x += 1 if x < b.x else -1
-    # вертикальный ход: три клетки по горизонтали (ширина 3 — иначе
-    # реквизит или колонна замуруют единственный путь, шаг 15)
+    # вертикальный ход: ПЯТЬ клеток по горизонтали (ширина 5 — шаг 41;
+    # иначе реквизит или колонна замуруют единственный путь, шаг 15)
     while y != b.y:
         _carve_strip_v(grid, x, y)
         if y < b.y:
@@ -854,19 +912,17 @@ static func _carve_l_corridor(grid: Array[String], a: Vector2i, b: Vector2i) -> 
         y += 1 if y < b.y else -1
     _carve_strip_v(grid, x, y)
 
-## Клетка горизонтального коридора + две под ней (ширина коридора 3).
+## Клетка горизонтального коридора + четыре под ней (ширина коридора 5).
 ## Край карты не трогается: _set_cell сам игнорирует границу, а центры
 ## комнат всегда отстоят от края минимум на 2 клетки.
 static func _carve_strip_h(grid: Array[String], x: int, y: int) -> void:
-    _set_cell(grid, Vector2i(x, y), ".")
-    _set_cell(grid, Vector2i(x, y + 1), ".")
-    _set_cell(grid, Vector2i(x, y + 2), ".")
+    for dy in range(5):
+        _set_cell(grid, Vector2i(x, y + dy), ".")
 
-## Клетка вертикального коридора + две справа (ширина коридора 3).
+## Клетка вертикального коридора + четыре справа (ширина коридора 5).
 static func _carve_strip_v(grid: Array[String], x: int, y: int) -> void:
-    _set_cell(grid, Vector2i(x, y), ".")
-    _set_cell(grid, Vector2i(x + 1, y), ".")
-    _set_cell(grid, Vector2i(x + 2, y), ".")
+    for dx in range(5):
+        _set_cell(grid, Vector2i(x + dx, y), ".")
 
 ## Декор по теме этажа: колонны по углам больших комнат и рядами в широких
 ## залах; паутина, кости, кровь и светящиеся трещины на случайных полах.
@@ -889,10 +945,12 @@ static func _sprinkle_decor(grid: Array[String], rooms: Array[Rect2i],
                     if String(grid[t2.y][t2.x]) == ".":
                         _set_cell(grid, t2, "o")
     # мягкий декор: только на чистых полах, не на лестницах
-    var counts := {"w": int(theme.get("webs", 8)),
-        "b": int(theme.get("bones", 8)),
-        "x": int(theme.get("blood", 8)),
-        "g": int(theme.get("glow_n", 10))}
+    # (шаг 34: счётчики тем умножаются на DECOR_SCALE — плотность декора
+    # на втрое большей карте остаётся прежней)
+    var counts := {"w": int(theme.get("webs", 8)) * DECOR_SCALE,
+        "b": int(theme.get("bones", 8)) * DECOR_SCALE,
+        "x": int(theme.get("blood", 8)) * DECOR_SCALE,
+        "g": int(theme.get("glow_n", 10)) * DECOR_SCALE}
     for symbol in counts:
         var floors: Array[Vector2i] = []
         for y in range(MAP_H):
@@ -903,7 +961,7 @@ static func _sprinkle_decor(grid: Array[String], rooms: Array[Rect2i],
         var want: int = counts[symbol]
         var guard := 0
         var placed := 0
-        while placed < want and not floors.is_empty() and guard < 500:
+        while placed < want and not floors.is_empty() and guard < 1500:
             guard += 1
             var idx := randi() % floors.size()
             var t4 := floors[idx]
@@ -936,10 +994,13 @@ static func _pick_hall_props(grid: Array[String], hall: Rect2i,
 ## Враги этажа: {"tile": Vector2i, "id": String, "elite": bool}.
 ## Этаж босса: часть миньонов в самом зале (не вплотную к боссу),
 ## остальные по обычным комнатам; прихожая всегда тихая.
+## Шаг 34: запертые комнаты — случайные враги туда не попадают,
+## вместо этого в каждой стоит свой элитный «хранитель».
 static func _pick_foe_spawns(grid: Array[String], rooms: Array[Rect2i],
         spawn: Vector2i, _down: Vector2i, boss_tile: Vector2i,
         vault: Rect2i, vault_center: Vector2i, floor_num: int,
         is_boss_floor: bool, reserved: Array[Vector2i],
+        locked: Array[Dictionary],
         dungeon_id: String = "dungeon_1") -> Array[Dictionary]:
     var spawns: Array[Dictionary] = []
     var pool: Array = pool_for_floor(floor_num, dungeon_id)
@@ -952,6 +1013,9 @@ static func _pick_foe_spawns(grid: Array[String], rooms: Array[Rect2i],
         # сокровищница — территория хранителя: случайные враги туда
         # не попадают (и не забивают сундуками каждый угол)
         if not is_boss_floor and vault.size.x > 0 and room == vault:
+            continue
+        # шаг 34: запертая комната — территория своего хранителя
+        if _room_locked(locked, room):
             continue
         for y in range(room.position.y, room.end.y):
             for x in range(room.position.x, room.end.x):
@@ -968,7 +1032,7 @@ static func _pick_foe_spawns(grid: Array[String], rooms: Array[Rect2i],
     # на этаже босса — дальше 8 (зал большой, но прихожая должна быть тихой)
     var spawn_dist := 64 if is_boss_floor else 100
     var guard := 0
-    while spawns.size() < want and not free.is_empty() and guard < 900:
+    while spawns.size() < want and not free.is_empty() and guard < 1600:
         guard += 1
         var idx := randi() % free.size()
         var t := free[idx]
@@ -1004,7 +1068,43 @@ static func _pick_foe_spawns(grid: Array[String], rooms: Array[Rect2i],
             var keeper := spawns[randi() % spawns.size()]
             keeper["tile"] = best
             keeper["elite"] = true
+    # шаг 34: элитный «хранитель» в каждой запертой комнате — самый
+    # дальний от двери чистый тайл её интерьера
+    for L in locked:
+        var spot := _farthest_inside(grid, L["rect"] as Rect2i,
+            L["door"] as Vector2i)
+        if spot.x >= 0:
+            spawns.append({"tile": spot,
+                "id": String(pool[randi() % pool.size()]), "elite": true})
     return spawns
+
+## Шаг 34: самый дальний от точки чистый тайл интерьера комнаты
+## (кольцо-стена отсечено: _open_floor не пропускает «#» и «D»).
+static func _farthest_inside(grid: Array[String], room: Rect2i,
+        from: Vector2i) -> Vector2i:
+    var best := Vector2i(-1, -1)
+    var best_d := -1.0
+    for t in _interior_floors(grid, room):
+        var d := float(t.distance_squared_to(from))
+        if d > best_d:
+            best_d = d
+            best = t
+    return best
+
+## Шаг 34: чистые тайлы интерьера комнаты (без кольца-стены).
+static func _interior_floors(grid: Array[String], room: Rect2i) \
+        -> Array[Vector2i]:
+    var out: Array[Vector2i] = []
+    for y in range(room.position.y, room.end.y):
+        for x in range(room.position.x, room.end.x):
+            var edge := x == room.position.x or x == room.end.x - 1 \
+                or y == room.position.y or y == room.end.y - 1
+            if edge:
+                continue
+            var t := Vector2i(x, y)
+            if _open_floor(grid, t):
+                out.append(t)
+    return out
 
 ## Тайлы всех врагов из списка спавнов (для проверок дистанций).
 static func _tiles_of(spawns: Array[Dictionary]) -> Array[Vector2i]:
@@ -1014,13 +1114,15 @@ static func _tiles_of(spawns: Array[Dictionary]) -> Array[Vector2i]:
     return out
 
 ## Сундуки этажа (шаг 15): 2 в сокровищнице (этажи 1–3) или в двух углах
-## зала босса (этаж 4), остальные 2–3 — по всем комнатам, вдали от спавна,
-## лестниц, врагов (вплотную) и уже выбранных сундуков.
+## зала босса (этаж 4), остальные 6–9 (шаг 34) — по всем комнатам, вдали от
+## спавна, лестниц, врагов (вплотную) и уже выбранных сундуков.
+## Шаг 34: в каждой ЗАПЕРТОЙ комнате — гарантированный сундук-награда.
 static func _pick_chest_tiles(grid: Array[String], rooms: Array[Rect2i],
         spawn: Vector2i, up: Vector2i, down: Vector2i, boss_tile: Vector2i,
         vault: Rect2i, vault_center: Vector2i,
         foe_spawns: Array[Dictionary], is_boss_floor: bool,
-        hall: Rect2i, reserved: Array[Vector2i]) -> Array[Vector2i]:
+        hall: Rect2i, reserved: Array[Vector2i],
+        locked: Array[Dictionary]) -> Array[Vector2i]:
     var chest_tiles: Array[Vector2i] = []
     var taken := _tiles_of(foe_spawns)
     if not is_boss_floor and vault_center.x >= 0:
@@ -1074,6 +1176,10 @@ static func _pick_chest_tiles(grid: Array[String], rooms: Array[Rect2i],
             continue
         if reserved.has(t4):
             continue
+        # шаг 34: рассыпанные сундуки не попадают в запертые комнаты
+        # (там свой гарантированный сундук-награда)
+        if _tile_in_locked(locked, t4):
+            continue
         if t4.distance_squared_to(spawn) <= 36:
             continue
         var on_foe := false
@@ -1085,6 +1191,17 @@ static func _pick_chest_tiles(grid: Array[String], rooms: Array[Rect2i],
             continue
         chest_tiles.append(t4)
         taken.append(t4)
+    # шаг 34: сундук-награда в каждой запертой комнате — самый дальний
+    # от двери чистый тайл интерьера, не на хранителе
+    for L in locked:
+        var guard_spot: Vector2i = _farthest_inside(grid,
+            L["rect"] as Rect2i, L["door"] as Vector2i)
+        var reward := _farthest_inside(grid, L["rect"] as Rect2i,
+            guard_spot if guard_spot.x >= 0 \
+                else (L["door"] as Vector2i))
+        if reward.x >= 0:
+            chest_tiles.append(reward)
+            taken.append(reward)
     return chest_tiles
 
 ## Факелы: полы вплотную к стенам (свет «лампы на стене»), не на лестницах,
@@ -1151,12 +1268,15 @@ static func _pick_torch_tiles(grid: Array[String], spawn: Vector2i,
 ## Реквизит этажа: {"tile": Vector2i, "kind": String}. Жаровни и трон зала
 ## босса ставятся отдельно (см. _pick_hall_props), здесь — рассыпанный:
 ## бочки/ящики/мешки в комнатах, кристаллы в сокровищнице.
+## Шаг 34: в каждой запертой комнате (кроме сокровищницы — там уже
+## кристаллы) стоит бочка-награда (из бочек тоже падают ключи).
 static func _pick_prop_tiles(grid: Array[String], rooms: Array[Rect2i],
         spawn: Vector2i, up: Vector2i, down: Vector2i, boss_tile: Vector2i,
         chest_tiles: Array[Vector2i], foe_spawns: Array[Dictionary],
         floor_num: int, is_boss_floor: bool,
         hall: Rect2i, vault: Rect2i,
-        reserved: Array[Vector2i]) -> Array[Dictionary]:
+        reserved: Array[Vector2i],
+        locked: Array[Dictionary]) -> Array[Dictionary]:
     var props: Array[Dictionary] = []
     var taken := _tiles_of(foe_spawns)
     taken.append_array(chest_tiles)
@@ -1189,13 +1309,15 @@ static func _pick_prop_tiles(grid: Array[String], rooms: Array[Rect2i],
         kinds = ["crystal_violet", "barrel", "crate"]
     elif floor_num == 3:
         kinds = ["sacks", "barrel", "lantern"]
-    var want := randi_range(3, 6)
+    # шаг 34: реквизита на этаже больше (карта втрое крупнее)
+    # шаг 42: пол вдвое больше — реквизита x1.5 (12–18), залы не пустые
+    var want := randi_range(12, 18)
     var base := props.size()   # уже стоящие: кристаллы сокровищницы
     var guard := 0
-    while props.size() < base + want and guard < 400:
+    while props.size() < base + want and guard < 900:
         guard += 1
         var room := rooms[randi() % rooms.size()]
-        if room == rooms[0]:
+        if room == rooms[0] or _room_locked(locked, room):
             continue
         var t2 := Vector2i(randi_range(room.position.x, room.end.x - 1),
             randi_range(room.position.y, room.end.y - 1))
@@ -1205,6 +1327,19 @@ static func _pick_prop_tiles(grid: Array[String], rooms: Array[Rect2i],
             continue
         props.append({"tile": t2, "kind": String(kinds[randi() % kinds.size()])})
         taken.append(t2)
+    # шаг 34: бочка-награда в каждой запертой комнате (кроме сокровищницы:
+    # там уже стоят кристаллы и хранитель). Ставится подальше от хранителя,
+    # чтобы не делить с ним одну клетку.
+    for L in locked:
+        var L_rect := L["rect"] as Rect2i
+        if vault.size.x > 0 and L_rect == vault:
+            continue
+        var keeper := _farthest_inside(grid, L_rect, L["door"] as Vector2i)
+        var spot := _farthest_inside(grid, L_rect,
+            keeper if keeper.x >= 0 else (L["door"] as Vector2i))
+        if spot.x >= 0:
+            props.append({"tile": spot, "kind": "barrel"})
+            taken.append(spot)
     return props
 
 static func _room_center(room: Rect2i) -> Vector2i:
@@ -1224,3 +1359,191 @@ static func _far_enough(_grid: Array[String], taken: Array[Vector2i],
         if t.distance_squared_to(other) < 9:
             return false
     return true
+
+# ------------------------------------------- запертые комнаты (шаг 34)
+
+## Шаг 34: выбрать и ЗАПЕРЕТЬ 1–3 комнаты этажа (сокровищница — первый
+## кандидат: золото за дверью). Комната герметизируется кольцом стен,
+## в кольце ставится одна дверь «D» на месте выхода коридора.
+## Если герметизация рвёт связность этажа (BFS-проверка: от входа должны
+## быть достижимы ВСЕ открытые клетки вне запертых комнат — лестницы,
+## будущие сундуки и враги) — комната откатывается и остаётся открытой.
+## Возвращает список {"rect": Rect2i, "door": Vector2i}.
+static func _pick_locked_rooms(grid: Array[String], rooms: Array[Rect2i],
+        spawn: Vector2i, _up: Vector2i, down: Vector2i,
+        vault: Rect2i, ante: Rect2i, is_boss_floor: bool) \
+        -> Array[Dictionary]:
+    var locked: Array[Dictionary] = []
+    # шаг 42: этаж вдвое больше — запертых комнат чуть больше (2–4)
+    var want := randi_range(2, 3) if is_boss_floor else randi_range(2, 4)
+    var candidates: Array[Rect2i] = []
+    # сокровищница — первый кандидат (золото за дверью), НО и она не
+    # запирается, если в ней стоит лестница вниз (vault бывает самой
+    # дальней комнатой — той же, где спавнится «>»)
+    if vault.size.x > 0 and not (down.x >= 0 and vault.has_point(down)):
+        candidates.append(vault)
+    var others: Array[Rect2i] = []
+    for i in range(rooms.size()):
+        var room := rooms[i]
+        # стартовая комната (в ней лестница наверх), сокровищница
+        # (уже в кандидатах), прихожая и зал босса — не запираются
+        if room == rooms[0] or room == vault \
+                or (is_boss_floor and i <= 1) or room == ante:
+            continue
+        # комната с лестницей вниз не запирается: прогресс на следующий
+        # этаж никогда не требует ключа
+        if down.x >= 0 and room.has_point(down):
+            continue
+        others.append(room)
+    while candidates.size() < want and not others.is_empty():
+        var idx := randi() % others.size()
+        candidates.append(others[idx])
+        others.remove_at(idx)
+    for room in candidates:
+        if locked.size() >= want:
+            break
+        _try_lock_room(grid, room, spawn, locked)
+    return locked
+
+## Герметизировать одну комнату. false — откат, комната остаётся открытой.
+static func _try_lock_room(grid: Array[String], room: Rect2i,
+        spawn: Vector2i, locked: Array[Dictionary]) -> bool:
+    # страховка: внутри комнаты лестницы/выход — не запираем никогда
+    # (путь между этажами не должен зависеть от ключа)
+    for y in range(room.position.y, room.end.y):
+        for x in range(room.position.x, room.end.x):
+            var ch := String(grid[y][x])
+            if ch == "<" or ch == ">" or ch == "X":
+                return false
+    var snapshot: Array[String] = []
+    snapshot.append_array(grid)
+    # 1. кольцо границы комнаты становится стеной (коридоры, входившие
+    # в комнату, обрубаются — вход теперь только через дверь)
+    for y in range(room.position.y, room.end.y):
+        for x in range(room.position.x, room.end.x):
+            var edge := x == room.position.x or x == room.end.x - 1 \
+                or y == room.position.y or y == room.end.y - 1
+            if edge:
+                _set_cell(grid, Vector2i(x, y), "#")
+    # 2. дверь: клетка кольца, у которой внутренний и внешний соседи — пол
+    var door := _door_spot(grid, room)
+    if door.x < 0:
+        _restore_grid(grid, snapshot)
+        return false
+    _set_cell(grid, door, "D")
+    # 3. связность: от входа достижима каждая открытая клетка вне
+    # запертых комнат (двери пока считаются стеной)
+    var excluded: Array[Rect2i] = []
+    for L in locked:
+        excluded.append(L["rect"] as Rect2i)
+    excluded.append(room)
+    if not _reachable_ok(grid, spawn, excluded):
+        _restore_grid(grid, snapshot)
+        return false
+    locked.append({"rect": room, "door": door})
+    return true
+
+## Клетка кольца под дверь: внутренний сосед — пол комнаты, внешний —
+## достижимый коридор. Из кандидатов берётся самый дальний от центра.
+static func _door_spot(grid: Array[String], room: Rect2i) -> Vector2i:
+    var center := _room_center(room)
+    var best := Vector2i(-1, -1)
+    var best_d := -1.0
+    for y in range(room.position.y, room.end.y):
+        for x in range(room.position.x, room.end.x):
+            var edge := x == room.position.x or x == room.end.x - 1 \
+                or y == room.position.y or y == room.end.y - 1
+            if not edge:
+                continue
+            var t := Vector2i(x, y)
+            if String(grid[t.y][t.x]) != "#":
+                continue
+            var inward := t + _toward_center(t, center)
+            var outward := t - _toward_center(t, center)
+            if not _open_floor(grid, inward) or not _open_floor(grid, outward):
+                continue
+            var d := float(t.distance_squared_to(center))
+            if d > best_d:
+                best_d = d
+                best = t
+    return best
+
+## Сосед клетки кольца в сторону центра комнаты (по доминирующей оси).
+static func _toward_center(t: Vector2i, center: Vector2i) -> Vector2i:
+    var dx := center.x - t.x
+    var dy := center.y - t.y
+    if absi(dx) >= absi(dy):
+        return Vector2i(1 if dx > 0 else -1, 0)
+    return Vector2i(0, 1 if dy > 0 else -1)
+
+## BFS от точки по всем не-твёрдым клеткам (двери «D» — стены).
+## Возвращает словарь-множество достигнутых тайлов.
+static func _reachable(grid: Array[String], start: Vector2i) -> Dictionary:
+    var seen := {}
+    if start.x < 0 or start.y < 0 or start.x >= MAP_W or start.y >= MAP_H:
+        return seen
+    var queue: Array[Vector2i] = [start]
+    seen[start] = true
+    var offsets := [Vector2i(1, 0), Vector2i(-1, 0),
+        Vector2i(0, 1), Vector2i(0, -1)]
+    while not queue.is_empty():
+        var cur: Vector2i = queue.pop_back()
+        for off in offsets:
+            var nxt: Vector2i = cur + off
+            if nxt.x < 0 or nxt.y < 0 or nxt.x >= MAP_W or nxt.y >= MAP_H:
+                continue
+            if seen.has(nxt):
+                continue
+            if SOLID.contains(String(grid[nxt.y][nxt.x])):
+                continue
+            seen[nxt] = true
+            queue.append(nxt)
+    return seen
+
+## Все открытые клетки ВНЕ excluded-комнат достижимы от входа?
+## (гарантия: ни один сундук/враг/реквизит/лестница не окажется
+## отрезан герметизацией запертых комнат)
+static func _reachable_ok(grid: Array[String], spawn: Vector2i,
+        excluded: Array[Rect2i]) -> bool:
+    var reach := _reachable(grid, spawn)
+    for y in range(1, MAP_H - 1):
+        for x in range(1, MAP_W - 1):
+            var t := Vector2i(x, y)
+            if SOLID.contains(String(grid[t.y][t.x])):
+                continue
+            var skip := false
+            for r in excluded:
+                if (r as Rect2i).has_point(t):
+                    skip = true
+                    break
+            if skip:
+                continue
+            if not reach.has(t):
+                return false
+    return true
+
+## Заперта ли комната (по списку из _pick_locked_rooms).
+static func _room_locked(locked: Array[Dictionary], room: Rect2i) -> bool:
+    for L in locked:
+        if (L["rect"] as Rect2i) == room:
+            return true
+    return false
+
+## Внутри ли тайл какой-нибудь запертой комнаты.
+static func _tile_in_locked(locked: Array[Dictionary], t: Vector2i) -> bool:
+    for L in locked:
+        if (L["rect"] as Rect2i).has_point(t):
+            return true
+    return false
+
+## Тайлы дверей из списка запертых комнат (для спавна дверей в сцене).
+static func _door_tiles_of(locked: Array[Dictionary]) -> Array[Vector2i]:
+    var out: Array[Vector2i] = []
+    for L in locked:
+        out.append(L["door"] as Vector2i)
+    return out
+
+## Откатить сетку к снимку (комната не запирается).
+static func _restore_grid(grid: Array[String], snapshot: Array[String]) -> void:
+    for i in range(grid.size()):
+        grid[i] = snapshot[i]

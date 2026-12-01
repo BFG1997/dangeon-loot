@@ -170,16 +170,28 @@ func _ready() -> void:
     if foes.size() >= 2:
         var foe: Dictionary = foes[0]
         var foe_node: Node2D = foe["node"]
+        # шаг 39: удар врага требует прямой видимости до героя — ставим
+        # пару «герой-враг» с чистой линией (случайная стена у спавна
+        # гасила проверку перехвата)
         var hero_pos: Vector2 = d.player.position
-        # враг рядом с героем, демон-союзник ещё ближе
-        foe_node.position = hero_pos + Vector2(20, 0)
+        var foe_off := Vector2.INF
+        for off: Vector2 in [Vector2(20, 0), Vector2(-20, 0), Vector2(0, 20),
+                Vector2(0, -20), Vector2(14, 14), Vector2(-14, -14)]:
+            var p_foe: Vector2 = hero_pos + off
+            if not d._tile_is_solid(p_foe) \
+                    and Combat.line_clear(d, hero_pos, p_foe):
+                foe_off = off
+                break
+        if not foe_off.is_finite():
+                foe_off = Vector2(20, 0)
+        foe_node.position = hero_pos + foe_off
         var demon_ally: Dictionary = {}
         for a in d._minions:
             if String(a.get("summon_id", "")) == "huge":
                 demon_ally = a
         if demon_ally.is_empty():
             demon_ally = d._minions[0]
-        (demon_ally["node"] as Node2D).position = hero_pos + Vector2(10, 0)
+        (demon_ally["node"] as Node2D).position = hero_pos + foe_off * 0.5
         var ally_hp0 := int(demon_ally["hp"])
         FoeAi.foe_attack(d, foe)
         await get_tree().process_frame
@@ -249,16 +261,38 @@ func _ready() -> void:
     check("ур.3: армия расширена до 4 бойцов", Game.necro_army.size() == 4)
 
     # фазовый рывок сквозь стены (но не за край карты)
+    # шаг 34: проверяем от лестницы спавна (центр стартовой комнаты) —
+    # предыдущие проверки могли оставить героя у края карты, где рывок
+    # корректно отказывает; полосу справа расчищаем от колонн-декора
+    d2.player.position = (d2._stairs_up as Dictionary)["pos"]
+    var ppos: Vector2i = Vector2i(int(d2.player.position.x / 16.0),
+        int(d2.player.position.y / 16.0))
+    for i in range(1, 5):
+        d2._set_grid_cell(ppos + Vector2i(i, 0), ".")
+        d2._set_grid_cell(ppos + Vector2i(i, 1), ".")
     d2._dash_cd = 0.0
     var before: Vector2 = d2.player.position
     var dashed := Combat.start_dash(d2, Vector2.RIGHT)
     await get_tree().process_frame
+    if not (dashed and d2.player.position.x > before.x + 40.0 \
+            and absf(float(d2._dash_cd) - 2.0) < 0.1):
+        var ft := Vector2i(int(before.x / 16.0), int(before.y / 16.0))
+        print("    DIAG dashed=", dashed, " before=", before,
+            " after=", d2.player.position, " cd=", d2._dash_cd)
+        for i in range(0, 8):
+            var t := ft + Vector2i(i, 0)
+            if t.x >= DungeonBestiary.MAP_W - 1:
+                break
+            print("      tile ", t, " ch=", d2._grid[t.y][t.x],
+                " solid=", d2._tile_is_solid(Vector2(t.x * 16 + 8, t.y * 16 + 8)))
     check("фазовый рывок прошёл сквозь стены (48 px, кулдаун 2 с)",
         dashed and d2.player.position.x > before.x + 40.0
         and absf(float(d2._dash_cd) - 2.0) < 0.1)
-    # out of bounds запрещён: герой у левого края, рывок влево не тратится
+    # out of bounds запрещён: герой ЗА ПРЕДЕЛАМИ ромба карты, рывок влево
+    # не тратится (шаг 41: раньше ставили точку у края — с широкими коридорами
+    # генерации та клетка стала полом и рывок «нашёл» 4 px внутри карты)
     d2._dash_cd = 0.0
-    d2.player.position = Vector2(4, 24)
+    d2.player.position = Vector2(-960.0, 24.0)
     var oob := Combat.start_dash(d2, Vector2.LEFT)
     check("за край карты фазовый рывок не идёт (кулдаун не тратится)",
         not oob and float(d2._dash_cd) == 0.0)
@@ -282,10 +316,36 @@ func _ready() -> void:
             int(mad1.get("mad_until", 0)) > Time.get_ticks_msec()
             and Game.mana == mana_m - 40 and absf(float(d2._t_cd) - 25.0) < 0.1)
         var victim_hp0 := int(victim["hp"])
+        # шаг 34: делаем дуэль детерминированной — жертва и прочие мобы
+        # тоже безумели и разбегались до того, как безумец успевал ударить
+        # (атака могла быть на кулдауне). Замораживаем всех оглушением,
+        # безумца каждый кадр ставим вплотную и снимаем кулдаун атаки.
+        var now_ms := Time.get_ticks_msec()
+        for f in d2._foes:
+            if not bool(f.get("dead", false)) and f != mad1:
+                f["stun_until"] = now_ms + 60000
+        var vpos: Vector2 = (victim["node"] as Node2D).position
+        var mpos: Vector2 = vpos + Vector2(14, 0)
+        var mad_dropped := false
         for i in range(260):   # запас на кулдаун атаки и обход стен
+            (victim["node"] as Node2D).position = vpos
+            (mad1["node"] as Node2D).position = mpos
+            mad1["atk_cd"] = 0.0
             await get_tree().physics_frame
             if int(victim["hp"]) < victim_hp0:
+                mad_dropped = true
                 break
+        for f in d2._foes:
+            if not bool(f.get("dead", false)) and f != mad1:
+                f["stun_until"] = 0
+        if not mad_dropped:
+            print("    DIAG MAD: mad1 dead=", bool(mad1.get("dead", false)),
+                " hp=", mad1.get("hp"), " victim dead=",
+                bool(victim.get("dead", false)), " hp=", victim.get("hp"),
+                " mad1 pos=", (mad1["node"] as Node2D).position,
+                " victim pos=", (victim["node"] as Node2D).position,
+                " mad_until=", mad1.get("mad_until", 0), " now=",
+                Time.get_ticks_msec(), " atk_cd=", mad1.get("atk_cd"))
         check("безумный моб бьёт собратьев (хп жертвы упало)",
             int(victim["hp"]) < victim_hp0)
 

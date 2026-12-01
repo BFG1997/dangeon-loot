@@ -94,7 +94,7 @@ static func speed_mult(rec: Dictionary, now_ms: int) -> float:
 ## эффект ещё держится и враг «побежал».
 static func flee_from_hero(host, rec: Dictionary, delta: float) -> bool:
     var node: Node2D = rec.get("node")
-    var spr: AnimatedSprite2D = rec.get("sprite")
+    var spr: Node2D = rec.get("sprite")
     if node == null or host.player == null:
         return false
     var now := Time.get_ticks_msec()
@@ -106,10 +106,10 @@ static func flee_from_hero(host, rec: Dictionary, delta: float) -> bool:
     var base := node.position
     var step := speed * delta
     var nx: Vector2 = base + Vector2(dirv.x, 0.0) * step
-    if not host._tile_is_solid(nx + Vector2(0, -8)):
+    if not host._tile_is_solid(nx):
         node.position.x = nx.x
     var ny: Vector2 = base + Vector2(0.0, dirv.y) * step
-    if not host._tile_is_solid(ny + Vector2(0, -8)):
+    if not host._tile_is_solid(ny):
         node.position.y = ny.y
     if spr != null:
         FoeAi.foe_anim(spr, dirv)

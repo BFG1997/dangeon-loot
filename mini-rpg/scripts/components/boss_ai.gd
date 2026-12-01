@@ -13,13 +13,16 @@ extends RefCounted
 ## медленное «дыхание» тела. Вызывается один раз при спавне.
 static func decorate_cthulhu(d, boss: Dictionary) -> void:
 	var node: Node2D = boss["node"]
-	var spr: AnimatedSprite2D = boss["sprite"]
+	var spr = boss["sprite"]
 	var eyes: Array = []
+	var head_y := -99.0   # лицо листа 96x128 (x4); у куклы — по голове модели
+	if spr is CharDoll:
+		head_y = (spr as CharDoll).head_px
 	for dx: float in [-9.0, 9.0]:
 		var eye := Sprite2D.new()
 		eye.texture = d._glow_tex
 		eye.material = d._glow_mat
-		eye.position = Vector2(dx, -99.0)   # лицо листа 96x128 (x4)
+		eye.position = Vector2(dx, head_y)
 		eye.modulate = Color(1.0, 0.3, 0.1, 0.55)
 		eye.scale = Vector2(0.55, 0.55)
 		node.add_child(eye)
@@ -128,6 +131,8 @@ static func cthulhu_slam_tell(d, foe: Dictionary, pos: Vector2) -> void:
 	tw.tween_property(warn, "modulate:a", 0.3, 0.2)
 
 ## Удар щупалец: мокрый звук, тряска, урон в радиусе круга.
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — удар по КРУГУ-предупреждению (AoE
+## по месту, стены не блокируют; см. Combat).
 static func cthulhu_slam_hit(d, foe: Dictionary, pos: Vector2) -> void:
 	if foe.has("slam_mark") and is_instance_valid(foe["slam_mark"]):
 		(foe["slam_mark"] as Sprite2D).queue_free()
@@ -160,13 +165,12 @@ static func cthulhu_summon(d, boss_node: Node2D) -> void:
 		if placed >= 2:
 			break
 		var pos: Vector2 = boss_node.position + off
-		var tile := Vector2i(int(floor(pos.x / 16.0)),
-			int(floor((pos.y - 8.0) / 16.0)))
+		var tile: Vector2i = d._tile_at(pos)   # шаг 36: изометрия
 		if tile.x < 1 or tile.y < 1 \
 				or tile.x >= DungeonBestiary.MAP_W - 1 \
 				or tile.y >= DungeonBestiary.MAP_H - 1:
 			continue
-		if d._tile_is_solid(Vector2(pos.x, pos.y - 8.0)):
+		if d._tile_is_solid(pos):
 			continue
 		FoeAi.spawn_foe(d, def, tile)
 		StrikeFx.poof(d, d._fx,
@@ -194,10 +198,13 @@ static func cthulhu_whisper(d) -> void:
 ## Декор Шуб-Ниггурат: третий глаз, аура спор, дыхание массой, пороги.
 static func decorate_shub(d, boss: Dictionary) -> void:
 	var node: Node2D = boss["node"]
-	var spr: AnimatedSprite2D = boss["sprite"]
+	var spr = boss["sprite"]
 	var eyes: Array = []
-	for eye_pos: Vector2 in [Vector2(-12, -96), Vector2(12, -96),
-			Vector2(0, -84)]:
+	var shub_head := -96.0
+	if spr is CharDoll:
+		shub_head = (spr as CharDoll).head_px + 6.0
+	for eye_pos: Vector2 in [Vector2(-12, shub_head), Vector2(12, shub_head),
+			Vector2(0, shub_head + 12.0)]:
 		var eye := Sprite2D.new()
 		eye.texture = d._glow_tex
 		eye.material = d._glow_mat
@@ -289,13 +296,12 @@ static func shub_summon(d, boss_node: Node2D, threshold_idx: int) -> void:
 		if k >= offs.size():
 			break
 		var pos: Vector2 = boss_node.position + offs[k]
-		var tile := Vector2i(int(floor(pos.x / 16.0)),
-			int(floor((pos.y - 8.0) / 16.0)))
+		var tile: Vector2i = d._tile_at(pos)   # шаг 36: изометрия
 		if tile.x < 1 or tile.y < 1 \
 				or tile.x >= DungeonBestiary.MAP_W - 1 \
 				or tile.y >= DungeonBestiary.MAP_H - 1:
 			continue
-		if d._tile_is_solid(Vector2(pos.x, pos.y - 8.0)):
+		if d._tile_is_solid(pos):
 			continue
 		FoeAi.spawn_foe(d, def, tile)
 		StrikeFx.poof(d, d._fx,

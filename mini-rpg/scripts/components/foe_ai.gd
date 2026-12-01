@@ -22,17 +22,30 @@ const MAD_TINT := Color(1.0, 0.5, 0.45)
 static func spawn_foe(d, def: Dictionary, tile: Vector2i,
                 elite: bool = false) -> Dictionary:
         var pos: Vector2 = d._feet_pos(Vector2(tile))
+        # ШАГ 42: враг появляется ТОЛЬКО на валидной точке пола — тело целиком
+        # на проходимой клетке (спираль вокруг клетки, без «парения»).
+        var safe := FoeNav.free_spot_near(d, pos)
+        if safe.is_finite():
+                pos = safe
         var node := Node2D.new()
         node.name = "Foe_%s" % String(def["id"])
         node.position = pos
         d._add_shadow(node, 1.1 if elite else 0.9)
-        var spr := AnimatedSprite2D.new()
-        spr.sprite_frames = d._make_frames(load(String(def["sheet"])))
-        spr.position = Vector2(0, -d.CHAR_H / 2.0 + 3.0)
-        # шаг 19: враги чуть крупнее, элита — заметно крупнее
-        spr.scale = Vector2(d.ELITE_SIZE_MULT, d.ELITE_SIZE_MULT) if elite \
-                else Vector2(d.FOE_SIZE_MULT, d.FOE_SIZE_MULT)
-        spr.play("idle_down")
+        # шаг 40: объёмная кукла врага (элита — массивнее); при переполнении
+        # диорамы — прежний плоский спрайт
+        var spr = CharDoll.make_visual(d, String(def["sheet"]),
+                d.CHAR_W, d.CHAR_H,
+                d.ELITE_SIZE_MULT if elite else d.FOE_SIZE_MULT,
+                {"elite": elite})
+        if spr == null:
+                var legacy := AnimatedSprite2D.new()
+                legacy.sprite_frames = d._make_frames(load(String(def["sheet"])))
+                legacy.position = Vector2(0, -d.CHAR_H / 2.0 + 3.0)
+                # шаг 19: враги чуть крупнее, элита — заметно крупнее
+                legacy.scale = Vector2(d.ELITE_SIZE_MULT, d.ELITE_SIZE_MULT) if elite \
+                        else Vector2(d.FOE_SIZE_MULT, d.FOE_SIZE_MULT)
+                legacy.play("idle_down")
+                spr = legacy
         node.add_child(spr)
         var body := StaticBody2D.new()
         body.collision_layer = 1
@@ -60,7 +73,15 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
                 "body": body, "aggro": false, "atk_cd": 0.0,
                 "bolt_cd": 0.0, "boss": false, "dead": false,
                 "elite": elite, "dmg": dmg, "title": title,
-                "gold_mult": 3 if elite else 1, "flash_tween": null}
+                "gold_mult": 3 if elite else 1, "flash_tween": null,
+                # шаг 39: зрение и навигация — см. update_foes/move_towards
+                "home": pos, "face_dir": Vector2(0, 1),
+                "sight_t": randf_range(0.0, 0.12), "sight_stagger": 0.0,
+                "sees_now": false, "seen_pos": pos, "lost_at": 0,
+                "path": [], "path_t": 0.0, "path_goal": Vector2.INF,
+                "check_t": 0.5, "check_pos": pos, "stuck_streak": 0,
+                # шаг 42: последняя подтверждённая позиция пола (fail-safe)
+                "last_good": pos}
         d._foes.append(foe)
         return foe
 
@@ -71,14 +92,28 @@ static func spawn_boss(d, tile: Vector2i) -> void:
         var s := maxi(1, int(def.get("scale", 3)))
         var node := Node2D.new()
         node.name = "Boss"
-        node.position = d._feet_pos(Vector2(tile))
-        d._add_shadow(node, 0.9 * s)
-        var spr := AnimatedSprite2D.new()
-        spr.sprite_frames = d._make_frames(load(String(def["sheet"])),
-                d.CHAR_W * s, d.CHAR_H * s)
-        spr.position = Vector2(0, -(d.CHAR_H * s) / 2.0 + 3.0)
-        spr.scale = Vector2(d.BOSS_SIZE_MULT, d.BOSS_SIZE_MULT)   # шаг 19
-        spr.play("idle_down")
+        # шаг 42: босс тоже появляется только на валидной точке пола
+        var pos: Vector2 = d._feet_pos(Vector2(tile))
+        var safe := FoeNav.free_spot_near(d, pos, 8.0)
+        if safe.is_finite():
+                pos = safe
+        node.position = pos
+        # шаг 41: тень-эллипс под боссом не раздувается в «тёмное озеро»:
+        # масштаб ограничен (было 0.9*s — до 2.7x при s=3)
+        d._add_shadow(node, 0.9 * minf(float(s), 1.6))
+        # шаг 40: объёмная кукла босса (лист 72x96 — та же «фигура», крупнее)
+        var spr = CharDoll.make_visual(d, String(def["sheet"]),
+                d.CHAR_W * s, d.CHAR_H * s, d.BOSS_SIZE_MULT)
+        if spr is CharDoll:
+                (spr as CharDoll).set_speed_hint(0.6)
+        if spr == null:
+                var legacy := AnimatedSprite2D.new()
+                legacy.sprite_frames = d._make_frames(load(String(def["sheet"])),
+                        d.CHAR_W * s, d.CHAR_H * s)
+                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0 + 3.0)
+                legacy.scale = Vector2(d.BOSS_SIZE_MULT, d.BOSS_SIZE_MULT)   # шаг 19
+                legacy.play("idle_down")
+                spr = legacy
         node.add_child(spr)
         var body := StaticBody2D.new()
         body.collision_layer = 1
@@ -97,7 +132,8 @@ static func spawn_boss(d, tile: Vector2i) -> void:
         var boss := {"id": String(def["id"]), "def": def, "node": node,
                 "sprite": spr, "hp": hp, "max_hp": hp, "hp_bar": hp_bar,
                 "body": body, "aggro": false, "atk_cd": 0.0, "bolt_cd": 0.0,
-                "boss": true, "dead": false, "flash_tween": null}
+                "boss": true, "dead": false, "flash_tween": null,
+                "last_good": node.position}
         if String(def["id"]) == "boss_cthulhu":
                 BossAi.decorate_cthulhu(d, boss)   # шаг 21: глаза-угли, аура, дыхание
         elif String(def["id"]) == "boss_shub":
@@ -157,12 +193,25 @@ static func living_foe_in_front(d, dir: Vector2, range_px: float = -1.0) -> Dict
                 best = foe
         return best
 
-## Ходы противников: спят, пока герой не подойдёт (радиус aggro), потом
-## преследуют. Колдуны (ranged) держат дистанцию и швыряют болты,
+## Ходы противников (шаг 39 — ЗРЕНИЕ + НАВИГАЦИЯ):
+## - враг замечает героя, только УВИДЕВ его: дальность def["aggro"],
+##   конус FOV_DEG вокруг направления взгляда и ЧИСТАЯ прямая видимость
+##   (стены закрывают — Combat.line_clear). Проверка зрения идёт по
+##   таймеру SIGHT_TICK (не каждый кадр), со сдвигом по врагам;
+## - пока не увидел — мирное поведение: стоит на месте/возвращается
+##   на исходную позицию (home);
+## - потерял героя — идёт к ПОСЛЕДНЕЙ ИЗВЕСТНОЙ позиции (seen_pos),
+##   SEARCH_MS ищет, потом успокаивается и возвращается домой;
+## - преследование — по пути A* (FoeNav) по сетке тайлов: враги ОБХОДЯТ
+##   стены и углы, а не упираются; застревание лечится пересчёта пути
+##   и возвратом в центр своей клетки; близкие враги мягко разводятся.
+## Колдуны (ranged) держат дистанцию и швыряют болты (только видя),
 ## остальные бьются вплотную. Босс ждёт диалога — и только потом дерётся.
+## Состояния яда/горения/страха/слепоты/безумия/телеграфа — прежние.
 static func update_foes(d, delta: float) -> void:
         if d.player == null:
                 return
+        var now_ms := Time.get_ticks_msec()
         for foe in d._foes:
                 if bool(foe.get("dead", false)):
                         continue
@@ -170,10 +219,39 @@ static func update_foes(d, delta: float) -> void:
                         continue   # варвар кинул врага — им управляет полёт (шаг 18)
                 var def: Dictionary = foe["def"]
                 var node: Node2D = foe["node"]
-                var spr: AnimatedSprite2D = foe["sprite"]
-                var now_ms := Time.get_ticks_msec()
+                var spr = foe["sprite"]
+                # ШАГ 42 (проваливание под пол — аварийный fail-safe).
+                # Основная защита — скользящее движение (FoeNav.slide_move)
+                # и импульсы отбрасывания вместо телепортов: центр врага
+                # физически НЕ МОЖЕТ попасть в твёрдую клетку. Если же это
+                # всё же случилось (редкий выброс эффекта/скриптовый сдвиг),
+                # враг возвращается на ПОСЛЕДНЮЮ ПОДТВЕРЖДЁННУЮ позицию пола
+                # (last_good обновляется каждый кадр, пока он стоит на полу) —
+                # не «ближайшую проходимую», которая могла бы быть за стеной.
+                # Проверка — по КЛЕТКЕ центра (как в шаге 41): строгая проверка
+                # «тела» здесь ломала врагов, стоящих вплотную к стенам.
+                # Мёртвые к игроку не телепортируются и не воскрешаются.
+                if FoeNav.walkable(d, FoeNav.tile_of(d, node.position)):
+                        foe["last_good"] = node.position
+                elif foe.has("last_good") \
+                                and FoeNav.walkable(d,
+                                FoeNav.tile_of(d, foe["last_good"])):
+                        node.position = foe["last_good"]
+                else:
+                        var fix := FoeNav.nearest_walkable(d,
+                                FoeNav.tile_of(d, node.position))
+                        if fix != Vector2i(-1, -1):
+                                node.position = FoeNav.tile_center(d, fix)
+                                foe["last_good"] = node.position
                 # шаг 32: яд и горение тикают всегда (даже оглушённые горят)
                 FoeFx.tick_effects(d, foe, delta)
+                # ШАГ 42: отбрасывание импульсом — физический толчок со
+                # скольжением вдоль стен. Пока импульс жив, обычная навигация
+                # не перебивает его (и не обнуляет мгновенно); удар/навигация
+                # возобновляются сразу после затухания (path_t уже сброшен).
+                if FoeAi.tick_impulse(d, foe, delta):
+                        foe_anim(spr, foe.get("kb_vel", Vector2.ZERO))
+                        continue
                 if int(foe.get("stun_until", 0)) > now_ms:
                         spr.play("idle_down")
                         continue   # оглушён броском варвара (шаг 18)
@@ -210,36 +288,51 @@ static func update_foes(d, delta: float) -> void:
                         BossAi.update_shub(d, foe, def, delta)      # шаг 24: тактика Шуб-Ниггурат
                 var to: Vector2 = d.player.position - node.position
                 var dist := to.length()
+                # --- шаг 39: ЗРЕНИЕ (дальность + конус + прямая видимость) ---
+                _tick_sight(d, foe, dist, to, delta, now_ms)
                 if not bool(foe["aggro"]):
-                        if dist < float(def["aggro"]) and Game.hp > 0 and not d._player_dead:
-                                foe["aggro"] = true
-                                HudBuilder.show_hint(d, String(d.AGGRO_HINT) % String(foe.get("title",
-                                        def.get("name", "Враг"))), 2.2)
-                        else:
-                                spr.play("idle_down")
-                                continue
+                        _return_home(d, foe, delta, speed_mult)   # мирно: домой/стоять
+                        continue
                 if Game.hp <= 0 or d._player_dead:
                         spr.play("idle_down")
                         continue
+                # цель погони: видит — герой; потерял — последняя известная
+                var sees_now := bool(foe.get("sees_now", false))
+                var goal: Vector2 = d.player.position if sees_now \
+                        else (foe.get("seen_pos", d.player.position) as Vector2)
+                var to_goal: Vector2 = goal - node.position
+                var goal_dist := to_goal.length()
                 if bool(def.get("ranged", false)):
-                        # колдун: держит дистанцию, швыряет болты
+                        # колдун: держит дистанцию, швыряет болты (видя героя)
                         var keep := float(def.get("keep_distance", 90.0))
                         var moved := false
-                        if dist > keep + 24.0:
-                                move_foe(d, node, to.normalized(), float(def["speed"]) * speed_mult, delta)
+                        if goal_dist > keep + 24.0:
+                                move_towards(d, foe, goal,
+                                        float(def["speed"]) * speed_mult, delta)
+                                foe_anim(spr, to_goal)
                                 moved = true
-                        elif dist < keep - 24.0:
-                                move_foe(d, node, -to.normalized(), float(def["speed"]) * 0.7 * speed_mult, delta)
+                        elif sees_now and dist < keep - 24.0:
+                                move_foe(d, node, -to.normalized(),
+                                        float(def["speed"]) * 0.7 * speed_mult, delta)
+                                foe_anim(spr, -to)
                                 moved = true
                         if moved:
-                                foe_anim(spr, to)
+                                pass
                         elif absf(to.x) >= absf(to.y):
                                 spr.play("idle_side")
                                 spr.flip_h = to.x < 0.0
                         else:
                                 spr.play("idle_down" if to.y > 0.0 else "idle_up")
-                        if dist <= float(def["attack_range"]) and float(foe["bolt_cd"]) <= 0.0:
+                        if sees_now and dist <= float(def["attack_range"]) \
+                                        and float(foe["bolt_cd"]) <= 0.0:
                                 foe["bolt_cd"] = float(def.get("attack_cd", 1.8))
+                                # шаг 40/41: кукла колдуна ВЫБРАСЫВАЕТ оружие к
+                                # цели (анимация выстрела/броска — не каст и не
+                                # обычный замах мечом)
+                                if foe["sprite"] is CharDoll:
+                                        (foe["sprite"] as CharDoll).face_to(
+                                                d.player.position)
+                                        (foe["sprite"] as CharDoll).shoot()
                                 StrikeFx.spawn_foe_bolt(d, d._fx, foe, def)
                 else:
                         # ближний бой: догнать и бить
@@ -247,13 +340,15 @@ static func update_foes(d, delta: float) -> void:
                         if Combat.telegraph_pending(foe):
                                 spr.play("idle_down")
                                 continue
-                        if dist > float(def["attack_range"]) * 0.8:
-                                move_foe(d, node, to.normalized(),
-                                        float(foe.get("speed_override", float(def["speed"]))) * speed_mult, delta)
-                                foe_anim(spr, to)
+                        if goal_dist > float(def["attack_range"]) * 0.8:
+                                move_towards(d, foe, goal, float(foe.get(
+                                        "speed_override", float(def["speed"]))) * speed_mult,
+                                        delta)
+                                foe_anim(spr, to_goal)
                         else:
                                 spr.play("idle_down")
-                        if dist <= float(def["attack_range"]) and float(foe["atk_cd"]) <= 0.0:
+                        if sees_now and dist <= float(def["attack_range"]) \
+                                        and float(foe["atk_cd"]) <= 0.0:
                                 # шаг 27: телеграф атаки — приседание/замах за 0.35-0.45 с
                                 if not Combat.telegraph_ready(foe):
                                         Combat.begin_telegraph(d, foe, bool(foe.get("elite", false)))
@@ -263,7 +358,157 @@ static func update_foes(d, delta: float) -> void:
                                         def.get("attack_cd", 1.1)))
                                 foe_attack(d, foe)
 
-static func foe_anim(spr: AnimatedSprite2D, to: Vector2) -> void:
+## Тик зрения (шаг 39): не каждый кадр, а раз в SIGHT_TICK. Увидел —
+## агро + свежая seen_pos; потерял — отсчёт поиска SEARCH_MS, после —
+## враг успокаивается и идёт домой. Конус FOV_DEG вокруг face_dir
+## (направление последнего движения врага), стена закрывает обзор.
+const FOV_DEG := 160.0
+const SIGHT_TICK := 0.12
+const SEARCH_MS := 5000
+
+static func _tick_sight(d, foe: Dictionary, dist: float, to: Vector2,
+                delta: float, now_ms: int) -> void:
+        foe["sight_t"] = maxf(0.0, float(foe.get("sight_t", 0.0)) - delta)
+        if float(foe["sight_t"]) > 0.0:
+                return
+        var def: Dictionary = foe["def"]
+        foe["sight_t"] = SIGHT_TICK + float(foe.get("sight_stagger", 0.0))
+        var node: Node2D = foe["node"]
+        var seen := false
+        if Game.hp > 0 and not d._player_dead and dist < float(def["aggro"]):
+                var in_fov := true   # вплотную (dist<=1) — чувствует и за спиной
+                if dist > 1.0:
+                        var face: Vector2 = foe.get("face_dir", Vector2(0, 1))
+                        in_fov = face.dot(to.normalized()) \
+                                >= cos(deg_to_rad(FOV_DEG * 0.5))
+                seen = in_fov and Combat.line_clear(d, node.position,
+                        d.player.position)
+        var was_aggro := bool(foe["aggro"])
+        if seen:
+                foe["sees_now"] = true
+                foe["aggro"] = true
+                foe["seen_pos"] = d.player.position
+                foe["lost_at"] = 0
+                if not was_aggro:
+                        HudBuilder.show_hint(d, String(d.AGGRO_HINT) % String(foe.get("title",
+                                def.get("name", "Враг"))), 2.2)
+        else:
+                foe["sees_now"] = false
+                if was_aggro:
+                        var lost_at := int(foe.get("lost_at", 0))
+                        if lost_at == 0:
+                                foe["lost_at"] = now_ms   # начал поиск последней позиции
+                        elif now_ms - lost_at > SEARCH_MS:
+                                foe["aggro"] = false     # поиск кончился — домой
+                                foe["lost_at"] = 0
+                                foe["path"] = []
+                                foe.erase("sees_now")
+
+## Мирное поведение (шаг 39): пока враг не увидел героя, он стоит;
+## после погони, закончившейся ничем, возвращается на исходную позицию.
+static func _return_home(d, foe: Dictionary, delta: float, speed_mult: float) -> void:
+        var node: Node2D = foe["node"]
+        var spr = foe["sprite"]
+        var home: Vector2 = foe.get("home", node.position)
+        var to_home := home - node.position
+        if to_home.length() > 6.0:
+                move_towards(d, foe, home,
+                        float(foe["def"]["speed"]) * 0.6 * speed_mult, delta)
+                foe_anim(spr, to_home)
+        else:
+                spr.play("idle_down")
+
+## Движение врага к цели ПО ПУТИ A* (шаг 39): FoeNav строит маршрут по
+## сетке тайлов, враг обходит стены и углы. Пути нет (цель недостижима) —
+## враг не скребётся об камень, а стоит/ждёт. Путь пересчитывается по
+## таймеру REPATH_TICK и при уходе цели. Застревание (позиция почти не
+## меняется при попытке идти) — пересчёт пути; при повторе — возврат в
+## центр собственной клетки. Близкие враги мягко разводятся (пуш вбок).
+static func move_towards(d, foe: Dictionary, goal: Vector2, speed: float,
+                delta: float) -> void:
+        var node: Node2D = foe["node"]
+        foe["path_t"] = maxf(0.0, float(foe.get("path_t", 0.0)) - delta)
+        var path: Array = foe.get("path", [])
+        var path_goal: Vector2 = foe.get("path_goal", Vector2.INF)
+        if path.is_empty() or float(foe["path_t"]) <= 0.0 \
+                        or (path_goal.is_finite() and path_goal.distance_to(goal) \
+                        > FoeNav.REPATH_SLIP):
+                path = FoeNav.find_path(d, node.position, goal)
+                foe["path"] = path
+                foe["path_goal"] = goal
+                foe["path_t"] = FoeNav.REPATH_TICK
+        if path.is_empty():
+                return   # недостижимо (запертая дверь/за стеной) — стоим
+        # лёгкое разведение близких врагов — не слипаемся в одну точку
+        var sep := _separation(d, foe)
+        var wp: Vector2 = path[0]
+        var dirv := (wp - node.position)
+        if dirv.length() < 0.5:
+                path.remove_at(0)
+                if path.is_empty():
+                        return
+                wp = path[0]
+                dirv = wp - node.position
+        if sep != Vector2.ZERO:
+                dirv = (dirv.normalized() + sep * 0.35).normalized()
+        if dirv != Vector2.ZERO:
+                var dir_n := dirv.normalized()
+                # шаг 39: шаг не длиннее остатка пути до текущей цели —
+                # крупный delta не перелетает путевую точку, и враг
+                # не дёргается к ней на следующем тике
+                var step_len: float = minf(speed * delta, dirv.length())
+                var speed_eff: float = step_len / maxf(delta, 0.0001)
+                move_foe(d, node, dir_n, speed_eff, delta)
+                foe["face_dir"] = dir_n
+        if node.position.distance_to(wp) <= FoeNav.WAYPOINT_EPS:
+                path.remove_at(0)
+        _stuck_check(d, foe, delta)
+
+## Мягкое разведение (шаг 39): врагов ближе SEPARATION_DIST расталкивает
+## лёгкий боковой пуш — стая не слипается в одну точку.
+const SEPARATION_DIST := 12.0
+
+static func _separation(d, foe: Dictionary) -> Vector2:
+        var node: Node2D = foe["node"]
+        var sep := Vector2.ZERO
+        for other in d._foes:
+                if other == foe or bool(other.get("dead", false)) \
+                                or bool(other.get("thrown", false)):
+                        continue
+                var o: Vector2 = (other["node"] as Node2D).position - node.position
+                var l := o.length()
+                if l > 0.5 and l < SEPARATION_DIST:
+                        sep -= o / l * (1.0 - l / SEPARATION_DIST)
+        return sep
+
+## Контроль застревания (шаг 39): раз в STUCK_CHECK сек; если враг
+## почти не сдвинулся при попытке идти — пересчёт пути, при повторах —
+## возврат в центр своей (проходимой) клетки. Телепорта к игроку нет.
+const STUCK_CHECK := 0.5
+const STUCK_MIN_MOVE := 1.5
+
+static func _stuck_check(d, foe: Dictionary, delta: float) -> void:
+        var node: Node2D = foe["node"]
+        foe["check_t"] = maxf(0.0, float(foe.get("check_t", 0.0)) - delta)
+        if float(foe["check_t"]) > 0.0:
+                return
+        foe["check_t"] = STUCK_CHECK
+        var last: Vector2 = foe.get("check_pos", node.position)
+        var moved := node.position.distance_to(last)
+        foe["check_pos"] = node.position
+        if moved < STUCK_MIN_MOVE:
+                foe["stuck_streak"] = int(foe.get("stuck_streak", 0)) + 1
+                foe["path"] = []          # путь пересчитается на след. тике
+                foe["path_t"] = 0.0
+                if int(foe["stuck_streak"]) >= 3:
+                        var t := FoeNav.tile_of(d, node.position)
+                        if FoeNav.walkable(d, t):
+                                node.position = FoeNav.tile_center(d, t)   # последняя валидная
+                        foe["stuck_streak"] = 0
+        else:
+                foe["stuck_streak"] = 0
+
+static func foe_anim(spr, to: Vector2) -> void:
         if absf(to.x) >= absf(to.y):
                 spr.play("walk_side")
                 spr.flip_h = to.x < 0.0
@@ -275,7 +520,7 @@ static func foe_anim(spr: AnimatedSprite2D, to: Vector2) -> void:
 ## убийство идёт как обычно (через _hit_foe хоста).
 static func update_mad_foe(d, foe: Dictionary, delta: float) -> void:
         var node: Node2D = foe["node"]
-        var spr: AnimatedSprite2D = foe["sprite"]
+        var spr = foe["sprite"]
         foe["atk_cd"] = maxf(0.0, float(foe["atk_cd"]) - delta)
         if spr.modulate != MAD_TINT:
                 spr.modulate = MAD_TINT   # краснеет от безумия
@@ -299,35 +544,107 @@ static func update_mad_foe(d, foe: Dictionary, delta: float) -> void:
         var to := tnode.position - node.position
         var reach := float((foe["def"] as Dictionary).get("attack_range", 16.0))
         if to.length() > reach * 0.8:
-                move_foe(d, node, to.normalized(), float(foe["def"]["speed"]), delta)
+                # шаг 39: безумец тоже ходит по пути A* (не застревает в стенах)
+                move_towards(d, foe, tnode.position, float(foe["def"]["speed"]), delta)
                 foe_anim(spr, to)
         else:
                 spr.play("idle_down")
                 spr.flip_h = tnode.position.x < node.position.x
         if to.length() <= reach and float(foe["atk_cd"]) <= 0.0:
+                # шаг 39: безумец не рубит собратьев сквозь стены
+                if not Combat.line_clear(d, node.position, tnode.position):
+                        return
                 foe["atk_cd"] = float((foe["def"] as Dictionary).get("attack_cd", 1.1))
                 StrikeFx.swing(d, d._fx, tnode.position + Vector2(0, -10),
                         Color(0.9, 0.35, 0.25))
                 Sfx.play("swing", -4.0)
                 d._hit_foe(target, maxi(1, int(foe.get("dmg", 1))), false)
 
-## Движение врага по осям с проверкой стен (как ИИ демона в мире).
+## Движение врага по осям со скольжением вдоль стен (шаг 42).
+## Раньше — точечная проверка только ЦЕНТРА: на стыках и при большом delta
+## корпус заезжал в стену/за угол, враг «проваливался». Теперь тело
+## (радиус FoeNav.BODY_R) не входит в твёрдые клетки, путь подвыбирается
+## (шаг <= 3 px), заблокированная ось гасится — враг скользит по фасаду.
 static func move_foe(d, node: Node2D, dirv: Vector2, speed: float,
                 delta: float) -> void:
-        if dirv == Vector2.ZERO:
+        if dirv == Vector2.ZERO or speed <= 0.0:
                 return
-        var step := speed * delta
-        var nx: Vector2 = node.position + Vector2(dirv.x, 0.0) * step
-        if not d._tile_is_solid(nx + Vector2(0, -8)):
-                node.position.x = nx.x
-        var ny: Vector2 = node.position + Vector2(0.0, dirv.y) * step
-        if not d._tile_is_solid(ny + Vector2(0, -8)):
-                node.position.y = ny.y
+        FoeNav.slide_move(d, node, dirv, speed * delta)
+
+## ---------- отбрасывание импульсом (шаг 42) ----------
+## Попадание СВЕСИЛО физический толчок: враг уходит от удара скольжением
+## вдоль стен (не телепортом), импульс затухает, навигация восстанавливается.
+const KB_DECAY := 5.0          # экспоненциальное затухание, 1/с
+const KB_LINEAR := 110.0       # линейное гашение, px/с²
+const KB_MIN_VEL := 30.0       # ниже — импульс закончился
+const KB_CAP := 320.0          # потолок скорости отбрасывания, px/с
+const KB_MAX_TIME := 0.7       # предохранитель длительности, сек
+
+## Пусковой импульс отбрасывания. dir — направление удара (полёт снаряда
+## или вектор «от источника к врагу»), strength — сила в px/с ДО сопротивления.
+## Боссы/крупные/элита сопротивляются: у них остаётся лёгкая реакция
+## (вздрагивание куклы), а полного отбрасывания нет.
+static func launch_impulse(d, foe: Dictionary, dir: Vector2,
+                strength: float) -> void:
+        if bool(foe.get("dead", false)) or bool(foe.get("thrown", false)):
+                return
+        if dir == Vector2.ZERO or strength <= 0.0:
+                return
+        var resist := 1.0
+        if bool(foe.get("boss", false)):
+                resist = 0.10   # босс: только микрореакция (ниже порога старта)
+        else:
+                var def: Dictionary = foe.get("def", {})
+                var s := maxi(1, int(def.get("scale", 1)))
+                if bool(foe.get("elite", false)):
+                        resist = 0.55
+                if s >= 3:
+                        resist = minf(resist, 0.14)
+                elif s == 2:
+                        resist = minf(resist, 0.45)
+        var v := dir.normalized() * strength * resist
+        var old: Vector2 = foe.get("kb_vel", Vector2.ZERO)
+        # серия попаданий не разгоняет бесконечно: смешиваем и режем потолок
+        v = (old * 0.45 + v).limit_length(KB_CAP)
+        if v.length() < KB_MIN_VEL:
+                return   # слишком слабо (босс/крупный) — только вздрагивание
+        foe["kb_vel"] = v
+        foe["kb_left"] = KB_MAX_TIME
+        foe["path"] = []            # после толчка путь пересчитается
+        foe["path_t"] = 0.0
+
+## Тик импульса: скользящее движение вдоль стен + затухание.
+## true — импульс ещё активен (обычный ИИ движения пропускает тик).
+static func tick_impulse(d, foe: Dictionary, delta: float) -> bool:
+        if not foe.has("kb_vel"):
+                return false
+        var v: Vector2 = foe["kb_vel"]
+        var node: Node2D = foe["node"]
+        v = v.move_toward(Vector2.ZERO,
+                maxf(v.length() * KB_DECAY * delta, KB_LINEAR * delta))
+        foe["kb_vel"] = v
+        foe["kb_left"] = maxf(0.0, float(foe.get("kb_left", 0.0)) - delta)
+        var moved := Vector2.ZERO
+        if v.length() > 0.5:
+                moved = FoeNav.slide_move(d, node, v, v.length() * delta)
+        var spent := float(foe["kb_left"]) <= 0.0 or v.length() < KB_MIN_VEL
+        # враг упёрся в стену всем телом: импульс гасится сразу (без дребезга)
+        var wall_blocked := moved.length() < 0.5 and v.length() >= KB_MIN_VEL
+        if spent or wall_blocked:
+                foe.erase("kb_vel")
+                foe.erase("kb_left")
+                foe["path_t"] = 0.0      # навигация восстанавливается сразу
+                foe["stuck_streak"] = 0
+                return false
+        foe["face_dir"] = v.normalized()
+        return true
 
 ## Атака вплотную: урон герою, взмах, вспышка (как когти демона в мире).
 ## Урон берётся из записи врага: у элиты он усилен (шаг 15).
 ## Шаг 27: удар уважает i-frames героя; герой ушёл за время замаха —
 ## враг промахивается (награда за рывок/внимательность).
+## Шаг 39: удар НЕ проходит сквозь стены — видимость перепроверяется в
+## момент нанесения (если стена встала за время телеграфа, урона нет).
 ## Шаг 31: если рядом с врагом стоит союзник-призыв (демон/мертвец) и он
 ## БЛИЖЕ героя — удар принимает союзник: демоны дерутся за героя телом.
 static func foe_attack(d, foe: Dictionary) -> void:
@@ -335,10 +652,26 @@ static func foe_attack(d, foe: Dictionary) -> void:
                 Sfx.play("swing", -4.0)   # враг бьёт воздух
                 return
         var damage := maxi(1, int(foe.get("dmg", 1)))
+        # шаг 41: кукла врага РАЗМАХИВАЕТСЯ (обычный удар виден как удар)
+        if foe.has("sprite") and foe["sprite"] is CharDoll:
+                (foe["sprite"] as CharDoll).attack()
+        # шаг 39: стена между врагом и героем (в т.ч. вставшая после
+        # начала замаха) — удар в камень, урона нет
+        var fnode: Node2D = foe.get("node")
+        if fnode != null and d.player != null and not Combat.line_clear(d,
+                        fnode.position, d.player.position):
+                Sfx.play("swing", -6.0, 0.03, 0.7)
+                StrikeFx.swing(d, d._fx, Combat.wall_point(d, fnode.position,
+                        d.player.position) + Vector2(0, -12), Color(0.9, 0.3, 0.25))
+                return
         # шаг 31: перехват удара союзником; синтетические записи тестов
         # без "def"/"node" бьют героя как раньше (дальности по умолчанию)
+        # шаг 40: объёмная кукла врага замахивается в сторону героя
+        if foe.has("sprite") and foe["sprite"] is CharDoll and fnode != null \
+                        and d.player != null:
+                (foe["sprite"] as CharDoll).face_to(d.player.position)
+                (foe["sprite"] as CharDoll).attack()
         var fdef: Dictionary = foe.get("def", {})
-        var fnode: Node2D = foe.get("node")
         if fnode != null:
                 var reach: float = float(fdef.get("attack_range", 16.0)) * 1.2
                 if Minions.intercept(d, fnode.position, reach, damage):
@@ -355,18 +688,18 @@ static func foe_attack(d, foe: Dictionary) -> void:
                 Color(0.9, 0.35, 0.3))
         d._flash_player()
 
-## Отброс врага от удара (шаг 20): на пару пикселей от героя, сквозь
-## стены не проходит; боссов и летящих врагов не трогает.
+## Отброс врага от удара (шаг 20 -> шаг 42): прежний мгновенный телепорт
+## «endpoint-проверкой» перепрыгивал углы стен и позволял врагу оказаться
+## за стеной/в твёрдой клетке. Теперь — импульс со скольжением: distance
+## трактуется как путь разгона (сила = путь * 3.2), стены останавливают.
 static func knockback_foe(d, foe: Dictionary, distance: float) -> void:
         if bool(foe.get("boss", false)) or bool(foe.get("thrown", false)):
                 return
         var node: Node2D = foe["node"]
-        var away: Vector2 = (node.position - d.player.position).normalized()
-        if away == Vector2.ZERO:
+        var away: Vector2 = node.position - (d.player as Node2D).position
+        if away.length() < 1.0:
                 away = Vector2(0, 1)
-        var back: Vector2 = node.position + away * distance
-        if not d._tile_is_solid(back):
-                node.position = back
+        launch_impulse(d, foe, away.normalized(), distance * 3.2)
 
 # ------------------------------------ щупальца из стен (данжи 3-4, шаг 22)
 
@@ -409,8 +742,7 @@ static func update_wall_tentacles(d, delta: float) -> void:
 
 ## Спавн щупальца у стены рядом с героем (2..8 тайлов, из стены в пол).
 static func spawn_wall_tentacle(d) -> void:
-        var ptile := Vector2i(int(floor(d.player.position.x / 16.0)),
-                int(floor(d.player.position.y / 16.0)))
+        var ptile: Vector2i = d._tile_at(d.player.position)   # шаг 36: изометрия
         var best := Vector2i(-1, -1)
         var wall_t := Vector2i(-1, -1)
         for attempt in range(40):
@@ -423,7 +755,7 @@ static func spawn_wall_tentacle(d) -> void:
                 if t.x < 1 or t.y < 1 or t.x >= DungeonBestiary.MAP_W - 1 \
                                 or t.y >= DungeonBestiary.MAP_H - 1:
                         continue
-                if d._tile_is_solid(Vector2(t.x * 16.0 + 8.0, t.y * 16.0 + 8.0)):
+                if d._tile_is_solid(d.iso_pos(Vector2(t))):
                         continue
                 # ищем стену-соседа: щупальце лезет ИЗ стены
                 for off: Vector2i in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
@@ -439,15 +771,17 @@ static func spawn_wall_tentacle(d) -> void:
                         break
         if best.x < 0:
                 return
-        var center := Vector2(best.x * 16.0 + 8.0, best.y * 16.0 + 8.0)
+        var center: Vector2 = d.iso_pos(Vector2(best))   # шаг 36
         var node := Node2D.new()
         node.name = "WallTentacle_%d_%d" % [best.x, best.y]
         node.position = center
         node.z_index = 9
         var spr := Sprite2D.new()
         spr.texture = load(d.TENTACLE_TEX_PATH)
-        # ориентация: жало торчит ОТ стены в пол
-        var toward := Vector2(best - wall_t)
+        # ориентация: жало торчит ОТ стены в пол (в ЭКРАННЫХ координатах —
+        # шаг 36: направление стены в изометрии отличается от сетки)
+        var toward: Vector2 = d.iso_pos(Vector2(best)) \
+                - d.iso_pos(Vector2(wall_t))
         spr.rotation = Vector2(0, -1).angle_to(Vector2(toward))
         spr.position = Vector2(0, -10)
         spr.modulate = Color(0.85, 0.95, 0.8)
@@ -484,6 +818,8 @@ static func spawn_wall_tentacle(d) -> void:
         Sfx.play("slam", -10.0)
 
 ## Удар щупальца: мокрый звук, тряска, урон в радиусе круга.
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — удар по КРУГУ-предупреждению (AoE
+## по месту, стены не блокируют; см. Combat).
 static func wall_tentacle_slam(d, rec: Dictionary) -> void:
         if rec.has("warn") and is_instance_valid(rec["warn"]):
                 (rec["warn"] as Sprite2D).queue_free()
@@ -539,19 +875,17 @@ static func update_demon(w, delta: float) -> void:
         var to: Vector2 = w.player.position - node.position
         demon["atk_cd"] = maxf(0.0, float(demon.get("atk_cd", 0.0)) - delta)
         if to.length() > w.DEMON_ATTACK_RANGE * 0.8:
-                var dirv := to.normalized()
-                var step: float = w.DEMON_SPEED * delta
-                var nx: Vector2 = node.position + Vector2(dirv.x, 0.0) * step
-                if not w._tile_is_solid(nx):
-                        node.position.x = nx.x
-                var ny: Vector2 = node.position + Vector2(0.0, dirv.y) * step
-                if not w._tile_is_solid(ny):
-                        node.position.y = ny.y
-                if absf(dirv.x) >= absf(dirv.y):
-                        spr.play("walk_side")
-                        spr.flip_h = dirv.x < 0.0
-                else:
-                        spr.play("walk_down" if dirv.y > 0.0 else "walk_up")
+                # шаг 39: демон идёт к герою ПО ПУТИ A* (обходит стены и
+                # углы улицы, не застревает; ярость — его «знание» героя
+                # по замыслу, но не сквозь камень — удар см. ниже)
+                var moved := _move_demon_along_path(w, demon, delta)
+                if moved:
+                        var dirv: Vector2 = (w.player.position - node.position).normalized()
+                        if absf(dirv.x) >= absf(dirv.y):
+                                spr.play("walk_side")
+                                spr.flip_h = dirv.x < 0.0
+                        else:
+                                spr.play("walk_down" if dirv.y > 0.0 else "walk_up")
         else:
                 spr.play("idle_down")
         if to.length() <= w.DEMON_ATTACK_RANGE and float(demon.get("atk_cd", 0.0)) <= 0.0:
@@ -564,6 +898,14 @@ static func update_demon(w, delta: float) -> void:
                 if w.player.position.distance_to(node.position) > w.DEMON_ATTACK_RANGE * 1.45:
                         Sfx.play("swing", -4.0)   # герой отпрыгнул — промах
                         return
+                # шаг 39: стена между демоном и героем (в т.ч. вставшая
+                # после начала замаха) — когти бьют в камень, урона нет
+                if not Combat.line_clear(w, node.position, w.player.position):
+                        Sfx.play("swing", -6.0, 0.03, 0.7)
+                        StrikeFx.swing(w, w._world, Combat.wall_point(w,
+                                node.position, w.player.position) + Vector2(0, -12),
+                                Color(0.9, 0.3, 0.25), 10)
+                        return
                 Game.damage_hp(w.DEMON_DAMAGE, true)
                 Sfx.play_variant("hurt")
                 StrikeFx.swing(w, w._world, w.player.position + Vector2(0, -10),
@@ -574,3 +916,39 @@ static func update_demon(w, delta: float) -> void:
                         Color(0.85, 0.3, 0.25), 10)
                 StrikeFx.hit_impact(w, w._world, w.player.position + Vector2(0, -14),
                         Color(0.9, 0.35, 0.3), 10)
+
+## Шаг 39: движение демона мира по пути A*. Демон — NPC, его нет в _foes,
+## поэтому своё сопровождение пути (те же поля записи, что у врагов).
+## Возвращает true, если шаг сделан.
+static func _move_demon_along_path(w, demon: Dictionary, delta: float) -> bool:
+        var node: Node2D = demon["node"]
+        demon["path_t"] = maxf(0.0, float(demon.get("path_t", 0.0)) - delta)
+        var path: Array = demon.get("path", [])
+        var path_goal: Vector2 = demon.get("path_goal", Vector2.INF)
+        if path.is_empty() or float(demon["path_t"]) <= 0.0 \
+                        or (path_goal.is_finite() and path_goal.distance_to(
+                                w.player.position) > FoeNav.REPATH_SLIP):
+                path = FoeNav.find_path(w, node.position, w.player.position)
+                demon["path"] = path
+                demon["path_goal"] = w.player.position
+                demon["path_t"] = FoeNav.REPATH_TICK
+        if path.is_empty():
+                return false   # героя не достать (за глухой стеной) — стоит
+        var wp: Vector2 = path[0]
+        var dirv := wp - node.position
+        if dirv.length() < 0.5:
+                path.remove_at(0)
+                if path.is_empty():
+                        return false
+                wp = path[0]
+                dirv = wp - node.position
+        var step: float = w.DEMON_SPEED * delta
+        var nx: Vector2 = node.position + Vector2(dirv.x, 0.0) * step
+        if not w._tile_is_solid(nx):
+                node.position.x = nx.x
+        var ny: Vector2 = node.position + Vector2(0.0, dirv.y) * step
+        if not w._tile_is_solid(ny):
+                node.position.y = ny.y
+        if node.position.distance_to(wp) <= FoeNav.WAYPOINT_EPS:
+                path.remove_at(0)
+        return true

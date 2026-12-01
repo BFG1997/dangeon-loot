@@ -178,16 +178,30 @@ func _ready() -> void:
     # этажа успевают подойти ближе 22 px — контрольный удар уходил в
     # БЛИЖАЙШЕГО из конуса (_living_foe_in_front), а не в целевого. Отгоняем
     # и замораживаем прочих, героя ставим рядом с целью заново.
+    # Шаг 41: и саму цель замораживаем — урон приходит в активной фазе
+    # замаха (0.15 с), за это время цель не должна уйти из сектора.
+    foe["stun_until"] = Time.get_ticks_msec() + 600000
+    foe["speed_override"] = 0.0
     for other in dungeon._foes:
         if not bool(other.get("dead", false)) \
                 and (other["node"] as Node2D) != (foe["node"] as Node2D):
             other["speed_override"] = 0.0
             (other["node"] as Node2D).position += Vector2(0, -800)
     dungeon.player.position = (foe["node"] as Node2D).position + Vector2(0, -22)
+    # шаг 39: удар не проходит из стены/за стеной — герой должен стоять
+    # на свободной точке с прямой видимостью до цели
+    for k in range(8):
+        if dungeon._tile_is_solid(dungeon.player.position) \
+                or not Combat.line_clear(dungeon, dungeon.player.position,
+                        (foe["node"] as Node2D).position):
+            dungeon.player.position += Vector2(0, 6)   # сойти со стены
     dungeon._facing = "down"
     dungeon._player_sprite.flip_h = false
     dungeon._strike_cd = 0.0
     dungeon._strike()
+    # шаг 41: урон приходит в АКТИВНОЙ фазе замаха — ждём разрешения
+    for i in range(20):
+        await get_tree().physics_frame
     check("после барьера удар проходит (кулаки мага)",
         int(foe["hp"]) == foe_hp0 - Game.strike_damage())
     dungeon.free()
@@ -206,8 +220,19 @@ func _ready() -> void:
                     and foe_scan != foe_a:
                 foe_b = foe_scan
                 break
-    (foe_a["node"] as Node2D).position = dungeon.player.position + Vector2(0, 30)
-    (foe_b["node"] as Node2D).position = dungeon.player.position + Vector2(30, 0)
+    # шаг 39: мечи не бьют сквозь стены — тестовые враги ставим на
+    # СВОБОДНЫЕ точки рядом с героем (иначе LOS-блок ломает проверку)
+    var spot_a: Vector2 = dungeon.player.position + Vector2(0, 30)
+    var spot_b: Vector2 = dungeon.player.position + Vector2(30, 0)
+    for k in range(10):
+        if dungeon._tile_is_solid(spot_a) \
+                or not Combat.line_clear(dungeon, dungeon.player.position, spot_a):
+            spot_a += Vector2(-6, -6)
+        if dungeon._tile_is_solid(spot_b) \
+                or not Combat.line_clear(dungeon, dungeon.player.position, spot_b):
+            spot_b += Vector2(-6, 6)
+    (foe_a["node"] as Node2D).position = spot_a
+    (foe_b["node"] as Node2D).position = spot_b
     var a_hp := int(foe_a["hp"])
     var b_hp := int(foe_b["hp"])
     dungeon._on_q_pressed()
@@ -225,6 +250,11 @@ func _ready() -> void:
     dungeon._on_q_pressed()
     check("мечи на кулдауне не призываются второй раз",
         dungeon._sword_orbit.size() == 3 and dungeon._q_cd > 0.0)
+    dungeon._orbit_left = 0.0   # шаг 41: урон приходит в активной фазе
+                                  # замаха — град мечей не должен мешать контролю
+    for rec in dungeon._sword_orbit:
+        (rec["node"] as Sprite2D).queue_free()
+    dungeon._sword_orbit.clear()
     dungeon._on_special_pressed()
     check("щит включился (неуязвимость + guard)",
         Game.hero_immune and Game.guard_active)
@@ -232,8 +262,19 @@ func _ready() -> void:
     check("щит не перезапускается, пока держится", dungeon._special_held)
     var shield_foe := any_foe(dungeon)
     var s_hp := int(shield_foe["hp"])
-    (shield_foe["node"] as Node2D).position = dungeon.player.position + Vector2(0, 22)
+    var shield_spot: Vector2 = dungeon.player.position + Vector2(0, 22)
+    for k in range(8):   # шаг 39: цель на свободной прямой от героя
+        if dungeon._tile_is_solid(shield_spot):
+            shield_spot += Vector2(6, 0)
+        elif not Combat.line_clear(dungeon, dungeon.player.position, shield_spot):
+            shield_spot += Vector2(0, -6)
+        else:
+            break
+    (shield_foe["node"] as Node2D).position = shield_spot
     dungeon._strike()
+    # шаг 41: урон приходит в АКТИВНОЙ фазе замаха — ждём разрешения
+    for i in range(20):
+        await get_tree().physics_frame
     check("под щитом удар проходит, но вдвое слабее",
         int(shield_foe["hp"]) == s_hp - maxi(1, int(round(float(Game._strike_damage_base()) * 0.5))))
     dungeon._special_hold_left = 0.05
@@ -324,15 +365,18 @@ func _ready() -> void:
         if not bool(foe_freeze.get("dead", false)):
             foe_freeze["blind_until"] = Time.get_ticks_msec() + 60000
             foe_freeze["aggro"] = false
-    # чистая вертикаль из 4 полов: игрок сверху, цель в 48 px ниже
+    # шаг 36: изометрия — «чистая вертикаль» теперь по ЭКРАНУ: полёт вниз
+    # идёт по ромбам (диагональ сетки), проверяем ромбы вдоль линии
     var axe_tile := Vector2i(-1, -1)
-    for axe_y in range(2, DungeonBestiary.MAP_H - 4):
-        for axe_x in range(1, DungeonBestiary.MAP_W - 1):
+    for axe_y in range(2, DungeonBestiary.MAP_H - 2):
+        for axe_x in range(2, DungeonBestiary.MAP_W - 2):
+            if DungeonBestiary.SOLID.contains(String(dungeon._grid[axe_y][axe_x])):
+                continue
+            var center: Vector2 = dungeon.iso_pos(Vector2(axe_x, axe_y))
             var axe_clear := true
-            # снаряд спавнится на 14 px выше центра тайла героя: ряд y-1
-            # тоже должен быть полом, иначе топор сразу гаснет о стену
-            for axe_dy in range(-1, 4):
-                if DungeonBestiary.SOLID.contains(String(dungeon._grid[axe_y + axe_dy][axe_x])):
+            # снаряд спавнится на 14 px выше центра, летит вниз по ромбам
+            for axe_k in range(-4, 13):
+                if dungeon._tile_is_solid(center + Vector2(0, axe_k * 4.0)):
                     axe_clear = false
                     break
             if axe_clear:
@@ -347,9 +391,9 @@ func _ready() -> void:
     for foe_clear in dungeon._foes:
         if not bool(foe_clear.get("dead", false)) and foe_clear != axe_foe:
             (foe_clear["node"] as Node2D).position = Vector2(200, 900)
-    dungeon.player.position = Vector2(axe_tile) * 16.0 + Vector2(8, 8)
+    dungeon.player.position = dungeon.iso_pos(Vector2(axe_tile)) + Vector2(0, 2)
     dungeon._facing = "down"
-    (axe_foe["node"] as Node2D).position = dungeon.player.position + Vector2(0, 48)
+    (axe_foe["node"] as Node2D).position = dungeon.player.position + Vector2(0, 44)
     dungeon._on_q_pressed()
     check("топор вылетел снарядом с вращением",
         dungeon._bolts.size() == 1 and bool(dungeon._bolts[0].get("spin", false)))
@@ -392,12 +436,14 @@ func _ready() -> void:
     check("гнев титана: урон врага не проходит", Game.hp == hp_titan)
     check("гнев титана: удар в 4 раза сильнее",
         Game.strike_damage() == base_strike * 4)
+    var hero_base_scale: float = maxf(1.0, float(
+        dungeon.get("_titan_base_scale").x))
     Game.titan_until = Time.get_ticks_msec() - 1
     await get_tree().create_timer(0.4).timeout
     check("гнев титана: форма спала, спрайт и удар вернулись",
         not Game.titan_active() and not dungeon._titan_big
         and Game.strike_damage() == base_strike
-        and dungeon._player_sprite.scale.x < 1.1)
+        and absf(dungeon._player_sprite.scale.x - hero_base_scale) < 0.06)
     # боссу прыжок не убивает, а наносит 200 + урон актуального удара
     dungeon._goto_floor(4)
     await get_tree().process_frame

@@ -27,8 +27,16 @@ extends RefCounted
 ## ПРОБЕЛЕ, а бывший пробел (щит/барьер/газ/прыжок) — на CTRL.
 const SLOT_SIZE := 52.0
 const SLOT_X_TOUCH := 340.0  # праве джойстика тоже (сенсорные)
-const SLOT_X_PC := 235.0     # на ПК панель героя уже — слоты левее
+const SLOT_X_PC := 260.0     # шаг 44: центр ближе к правым блокам — меньше пустоты
 const SLOT_Y := 30.0
+
+## Шаг 44: вертикаль слотов под высоту консоли хоста — в данже панель ниже
+## (90 px), в мире остаётся высокой (112 px). Контент слота: 52 + подпись.
+static func slot_y(host) -> float:
+        var bar_h := float(host.UI_BAR_H)
+        if bar_h >= 100.0:
+                return SLOT_Y
+        return maxf(4.0, (bar_h - SLOT_SIZE - 14.0) * 0.5)
 const SLOT_SEP := 10.0
 
 ## Ширина ряда из 4 слотов (для расчёта X экипировки справа).
@@ -94,7 +102,7 @@ static func build_ability_slots(host, bar: Control) -> void:
                 panel.name = "AbilitySlot%s" % String(spec["key"])
                 panel.size = Vector2(SLOT_SIZE, SLOT_SIZE)
                 panel.position = Vector2(slot_x + float(i) * (SLOT_SIZE + SLOT_SEP),
-                        SLOT_Y)
+                        slot_y(host))
                 var sb := StyleBoxFlat.new()
                 sb.bg_color = Color(0.10, 0.10, 0.17)
                 sb.border_color = Color(0.5, 0.42, 0.16)
@@ -136,7 +144,7 @@ static func build_ability_slots(host, bar: Control) -> void:
                 panel.add_child(cd_label)
                 var name_label := Label.new()
                 name_label.position = Vector2(slot_x + float(i) * (SLOT_SIZE + SLOT_SEP) - 6.0,
-                        SLOT_Y + SLOT_SIZE + 2.0)
+                        slot_y(host) + SLOT_SIZE + 2.0)
                 name_label.size = Vector2(SLOT_SIZE + 12.0, 12.0)
                 name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
                 name_label.add_theme_font_size_override("font_size", 8)
@@ -262,7 +270,7 @@ static func equipment_x(host) -> float:
 static func build_equipment_row(host, bar: Control) -> void:
         var box := Control.new()
         box.name = "Equipment"
-        box.position = Vector2(equipment_x(host), SLOT_Y)
+        box.position = Vector2(equipment_x(host), slot_y(host))
         bar.add_child(box)
         var weapon := _make_equip_slot(box, 0.0)
         var armor := _make_equip_slot(box, 50.0)
@@ -382,7 +390,7 @@ static func refresh_buffs(host) -> void:
 static func build_buffs_row(host, bar: Control) -> void:
         var hbox := HBoxContainer.new()
         hbox.name = "Buffs"
-        hbox.position = Vector2(equipment_x(host) + 108.0, SLOT_Y + 9.0)
+        hbox.position = Vector2(equipment_x(host) + 108.0, slot_y(host) + 9.0)
         hbox.add_theme_constant_override("separation", 6)
         bar.add_child(hbox)
         host._hud_buffs_box = hbox
@@ -830,6 +838,13 @@ static func build_dungeon(d) -> void:
         # шаг 25: на ПК джойстика нет — панель героя у левого края консоли
         var hero_x: float = d.BAR_HERO_POS.x if DisplayServer.is_touchscreen_available() else 8.0
         hero_panel.position = Vector2(hero_x, bar_top + 8.0)
+        # шаг 39: панель прижата к НИЗУ консоли (растёт вверх): у мага
+        # строк больше (мана/опыт), и при верхнем позиционировании панель
+        # вылезала за низ экрана на 6 px (responsive_test, все разрешения)
+        var pin_hero_panel := func() -> void:
+                if is_instance_valid(hero_panel):
+                        hero_panel.position.y = d.UI_BAR_H - hero_panel.size.y - 4.0
+        hero_panel.resized.connect(pin_hero_panel)
         var hero_style := UiStyle.flat_style(Color(0.11, 0.12, 0.19), Color(0.5, 0.42, 0.16))
         hero_style.content_margin_left = 6
         hero_style.content_margin_right = 10
@@ -865,6 +880,27 @@ static func build_dungeon(d) -> void:
                 if is_instance_valid(d._hud_gold):
                         d._hud_gold.text = "Золото: %d" % new_gold
         Game.gold_changed.connect(d._cb_gold)
+        # шаг 34: одноразовые ключи от запертых комнат (иконка+счётчик)
+        var keys_row := HBoxContainer.new()
+        keys_row.add_theme_constant_override("separation", 4)
+        hero_box.add_child(keys_row)
+        var keys_icon := TextureRect.new()
+        keys_icon.custom_minimum_size = Vector2(14, 14)
+        keys_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+        keys_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+        keys_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+        keys_icon.texture = load("res://assets/sprites/icons/key_door.png")
+        keys_row.add_child(keys_icon)
+        d._hud_keys = Label.new()
+        d._hud_keys.add_theme_font_size_override("font_size", 13)
+        d._hud_keys.add_theme_color_override("font_color",
+                Color(0.94, 0.8, 0.4))
+        d._hud_keys.text = "Ключи: %d" % Game.key_count()
+        keys_row.add_child(d._hud_keys)
+        d._cb_keys = func() -> void:
+                if is_instance_valid(d._hud_keys):
+                        d._hud_keys.text = "Ключи: %d" % Game.key_count()
+        Game.inventory_changed.connect(d._cb_keys)
         var hud_weapon := Label.new()
         hud_weapon.add_theme_font_size_override("font_size", 11)
         hud_weapon.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))

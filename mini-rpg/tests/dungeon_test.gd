@@ -53,12 +53,14 @@ func _ready() -> void:
 
     check("этаж 1 установлен в Game", Game.dungeon_floor == 1 \
         and dungeon._floor_num == 1)
-    check("сетка этажа 64x48 сгенерирована", dungeon._grid.size() == DungeonBestiary.MAP_H \
+    check("сетка этажа 160x118 сгенерирована (шаг 42)", dungeon._grid.size() == DungeonBestiary.MAP_H \
         and String(dungeon._grid[0]).length() == DungeonBestiary.MAP_W)
     check("есть лестница наверх", not dungeon._stairs_up.is_empty())
     check("есть лестница вниз", not dungeon._stairs_down.is_empty())
-    check("на этаже 7–9 врагов (шаг 15)", dungeon._foes.size() >= 7 \
-        and dungeon._foes.size() <= 9)
+    # шаг 42: база темы x1.9 (13–25) + хранители запертых комнат (2–4)
+    check("на этаже достаточно врагов (13–30, шаг 42)",
+        dungeon._foes.size() >= 13 \
+        and dungeon._foes.size() <= 30)
     check("тема этажа — Смрадные катакомбы", \
         String(dungeon._theme.get("id", "")) == "catacombs")
     var pool_ok := true
@@ -83,9 +85,10 @@ func _ready() -> void:
         .contains("ур. 1/4"))
     check("HUD считает врагов", String(dungeon._hud_floor.text).contains("врагов"))
 
-    # --- шаг 15/19: сундуки на этаже (5–7 шт.), сокровищница, реквизит ---
-    check("на этаже 5–7 сундуков (шаг 19)", dungeon._chests.size() >= 5 \
-        and dungeon._chests.size() <= 7)
+    # --- шаг 15/19/42: сундуки на этаже (рассыпанные 9–14 + сокровищница/
+    # зал + запертые комнаты — до 20), сокровищница, реквизит ---
+    check("на этаже достаточно сундуков (9–20, шаг 42)", dungeon._chests.size() >= 9 \
+        and dungeon._chests.size() <= 20)
     var chest_floor_ok := true
     for chest in dungeon._chests:
         var ct: Vector2i = chest["tile"]
@@ -112,8 +115,8 @@ func _ready() -> void:
             torch_count += 1
         elif String(child.name).begins_with("Prop_"):
             prop_count += 1
-    check("факелы на этаже (10–14)", torch_count >= 10 and torch_count <= 14)
-    check("реквизит на этаже (>=3)", prop_count >= 3)
+    check("факелы на этаже (34–46, шаг 42)", torch_count >= 34 and torch_count <= 46)
+    check("реквизит на этаже (>=8, шаг 34)", prop_count >= 8)
     var chest_gold_before: int = Game.gold
     var chest_inv_before: int = Game.inventory.size()
     dungeon._open_chest(dungeon._chests[0])
@@ -163,8 +166,10 @@ func _ready() -> void:
     await get_tree().process_frame
     await get_tree().process_frame
     check("переход на этаж 2", dungeon._floor_num == 2 and Game.dungeon_floor == 2)
-    check("этаж 2 перегенерирован: снова 8–10 врагов", dungeon._foes.size() >= 8 \
-        and dungeon._foes.size() <= 10)
+    # шаг 42: база темы 2 x1.9 + хранители (13–30)
+    check("этаж 2 перегенерирован: снова 13–30 врагов + хранители (шаг 42)",
+        dungeon._foes.size() >= 13 \
+        and dungeon._foes.size() <= 30)
     check("тема этажа 2 — Пустотные чертоги", \
         String(dungeon._theme.get("id", "")) == "void_halls")
     check("игрок переставлен на новый спавн", dungeon.player != null)
@@ -225,6 +230,18 @@ func _ready() -> void:
     boss = dungeon._boss_record()
     var hp_before: int = Game.hp
     dungeon.player.position = (boss["node"] as Node2D).position + Vector2(-60, 0)
+    # шаг 41: генерация стала просторнее — гарантируем боссу прямую видимость
+    # героя и «взгляд» в его сторону (раньше клетка west-60 могла оказаться
+    # за колонной/в стене — тест зависел от раскладки)
+    for k in range(10):
+        if dungeon._tile_is_solid(dungeon.player.position) \
+                or not Combat.line_clear(dungeon, dungeon.player.position,
+                        (boss["node"] as Node2D).position):
+            dungeon.player.position += Vector2(0, -8)
+        else:
+            break
+    boss["face_dir"] = (dungeon.player.position
+            - (boss["node"] as Node2D).position).normalized()
     for _i in 150:
         await get_tree().physics_frame   # ~2.5 с: демон догоняет и бьёт
     # Воин (50 хп) за 2.5 с под боссом (12 ур.) и миньонами (15-17 ур.)
@@ -240,8 +257,10 @@ func _ready() -> void:
     check("данж 1 засчитан пройденным", "dungeon_1" in Game.dungeons_cleared)
     check("жертвы оживили и забыли (Глот и Лира)", Game.dead_npcs.is_empty())
     check("выход в замок появился", not dungeon._stairs_exit.is_empty())
-    check("тайл выхода X в сетке", dungeon._grid[int(dungeon._stairs_exit["pos"].y / 16.0)] \
-        [int(dungeon._stairs_exit["pos"].x / 16.0)] == "X")
+    # шаг 36: изометрия — клетка выхода через обратную проекцию
+    var exit_tile: Vector2i = dungeon._tile_at(dungeon._stairs_exit["pos"])
+    check("тайл выхода X в сетке",
+        dungeon._grid[exit_tile.y][exit_tile.x] == "X")
     check("флаг победы на этаже", dungeon._boss_defeated_here)
     var epic_found := false
     for item in Game.inventory:
@@ -445,23 +464,25 @@ func _ready() -> void:
         and String(DungeonBestiary.theme_for_floor(3, "dungeon_2").get("id", "")) == "sacrarium" \
         and String(DungeonBestiary.theme_for_floor(4, "dungeon_2").get("id", "")) == "void_sanctum")
 
-    # ================== шаг 17: широкие коридоры для кайтинга ==================
-    # полосы-вырезы коридоров режут 3 клетки (ширина коридора 3)
+    # ================== шаг 17/41: широкие коридоры для кайтинга ==================
+    # полосы-вырезы коридоров режут 5 клеток (ширина коридора 5 — шаг 41)
     var sg1: Array[String] = []
-    for i in range(6):
-        sg1.append("######")
+    for i in range(7):
+        sg1.append("#######")
     DungeonBestiary._carve_strip_h(sg1, 2, 1)
-    check("полоса горизонтальная режет 3 клетки (коридор шириной 3)", \
+    check("полоса горизонтальная режет 5 клеток (коридор шириной 5)", \
         String(sg1[1][2]) == "." and String(sg1[2][2]) == "." \
-        and String(sg1[3][2]) == "." and String(sg1[4][2]) == "#")
+        and String(sg1[3][2]) == "." and String(sg1[4][2]) == "." \
+        and String(sg1[5][2]) == "." and String(sg1[6][2]) == "#")
     var sg2: Array[String] = []
-    for i in range(6):
-        sg2.append("######")
+    for i in range(7):
+        sg2.append("#######")
     DungeonBestiary._carve_strip_v(sg2, 2, 1)
-    check("полоса вертикальная режет 3 клетки (коридор шириной 3)", \
+    check("полоса вертикальная режет 5 клеток (коридор шириной 5)", \
         String(sg2[1][2]) == "." and String(sg2[1][3]) == "." \
-        and String(sg2[1][4]) == "." and String(sg2[2][4]) == "#")
-    # проход из зала босса в прихожую — 3 тайла; заодно BFS-связность
+        and String(sg2[1][4]) == "." and String(sg2[1][5]) == "." \
+        and String(sg2[1][6]) == "." and String(sg2[2][6]) == "#")
+    # проход из зала босса в прихожую — 5 тайлов; заодно BFS-связность
     # всех 8 этажей обоих данжей: спавн -> лестницы наверх/вниз/босс
     var door_ok := true
     var conn_ok := true
@@ -471,8 +492,11 @@ func _ready() -> void:
                 f == DungeonBestiary.FLOORS, d_id)
             var g: Array[String] = fl["grid"]
             if f == DungeonBestiary.FLOORS:
-                for dx in range(3):
-                    if String(g[19][31 + dx]) == "#":
+                # шаг 42: проход зал->прихожая отскейлен под карту 160x118
+                # (зал Rect2i(56,10,46,26), прихожая Rect2i(74,39,8,9));
+                # ширина прохода — 6, клетки g[36..38][76..81]
+                for dx in range(6):
+                    if String(g[38][76 + dx]) == "#":
                         door_ok = false
             var start: Vector2i = fl["spawn"]
             var up_t: Vector2i = fl["up"]

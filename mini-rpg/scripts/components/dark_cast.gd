@@ -123,6 +123,8 @@ static func fire_beam(host, dir: Vector2, info: Dictionary) -> int:
     return hit.size()
 
 ## --- nova: вспышка вокруг героя ----------------------------------------
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — nova это AoE вокруг героя, стены не
+## блокируют (замысел: вспышка поражает всё рядом; см. Combat).
 static func fire_nova(host, info: Dictionary) -> int:
     var parent := fx_of(host)
     var color := color_of(info, Color(0.8, 0.7, 0.9))

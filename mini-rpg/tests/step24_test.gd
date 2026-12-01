@@ -211,9 +211,16 @@ func _ready() -> void:
     if stairs_up != null:
         check("лестница нарядная: спрайт+свет+искры+подпись", \
             stairs_up.get_child_count() >= 4)
-        var shape_node: CollisionShape2D = stairs_up.get_child(0).get_child(0)
+        # шаг 39: порядок детей маркера поменялся (свет за спрайтом) —
+        # Area2D ищем по типу, а не по индексу
+        var shape_node: CollisionShape2D = null
+        for ch in stairs_up.get_children():
+            if ch is Area2D and ch.get_child_count() > 0:
+                shape_node = ch.get_child(0) as CollisionShape2D
+                break
         check("зона клика лестницы расширена (24x24)", \
-            (shape_node.shape as RectangleShape2D).size.x >= 24.0)
+            shape_node != null \
+            and (shape_node.shape as RectangleShape2D).size.x >= 24.0)
     await free_scene(dun)
 
     # ============================================== п.10 (Шуб-Ниггурат)
@@ -303,7 +310,7 @@ func _ready() -> void:
     await get_tree().process_frame
     var water_base := ItemDB.price("water")
     var water_mutant := maxi(1, int(round(float(water_base) * 1.5)))
-    check("цены мутантов +50% (%d -> %d)" % [water_base, water_mutant], \
+    check("цены мутантов +50 процентов (%d -> %d)" % [water_base, water_mutant], \
         Game.npc_buy_price("water") == water_mutant \
         and water_mutant > water_base)
     Game.gold = water_mutant

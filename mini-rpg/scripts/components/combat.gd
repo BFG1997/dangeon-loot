@@ -109,7 +109,10 @@ static func start_dash(host, dir: Vector2 = Vector2.ZERO) -> bool:
 ## двойной тап ничего не тратит — их приём только на пробеле.
 ## Шаг 31: фазовый рывок Некроманта — тоже перемещение; призывы Демоноолога
 ## двойным тапом не тратятся.
-static func on_direction_tap(host, action: StringName) -> bool:
+## Шаг 41: dir_xform — преобразование «экранных» осей в мировые (данж с
+## орбитой камеры передаёт поворот; мир без вращения — по умолчанию).
+static func on_direction_tap(host, action: StringName,
+        dir_xform: Callable = Callable()) -> bool:
     var kind := dash_kind()
     if kind != "dash" and kind != "blink" and kind != "phase_dash":
         return false
@@ -118,7 +121,10 @@ static func on_direction_tap(host, action: StringName) -> bool:
     var last := int(taps.get(action, -1000000))
     taps[action] = now
     if now - last <= DASH_DOUBLE_TAP_MS:
-        return start_dash(host, dir_action_vector(action))
+        var v := dir_action_vector(action)
+        if dir_xform.is_valid():
+            v = dir_xform.call(v)
+        return start_dash(host, v)
     return false
 
 static func dir_action_vector(action: StringName) -> Vector2:
@@ -231,6 +237,12 @@ static func _phase_dash(host, move_dir: Vector2, info: Dictionary) -> bool:
     # стены не было: обычный прыжок — самое дальнее свободное место <= 48 px
     if not crossed_wall and not started_inside:
         target = plain
+    # Шаг 34: за стеной не нашлось выхода (толще потолка фазы) — но если
+    # впереди было свободное место обычного прыжка, рывок всё равно
+    # срабатывает: герой прыгает до препятствия, а не «молчит» в открытом
+    # поле только потому, что дальше стоит глухая стена
+    if not target.is_finite() and plain.is_finite() and not started_inside:
+        target = plain
     if not target.is_finite():
         return false   # глухая стена / только край карты — приём не тратится
     host._dash_cd = maxf(0.1, float(info.get("cd", 2.0)))
@@ -276,6 +288,54 @@ const TELEGRAPH_MS := 350       # обычные враги: 0.35 с до уда
 const TELEGRAPH_ELITE_MS := 450 # элита и боссы: заметный замах 0.45 с
 const TELEGRAPH_MISS_MULT := 1.45   # герой отходил — удар промахивается
 
+# ------------------------------------------------------- прямая видимость
+
+## Шаг 39: СТЕНЫ БЛОКИРУЮТ УРОН. Прямая видимость между точками — по
+## РЕАЛЬНОЙ геометрии уровня: сэмплы по отрезку через host._tile_is_solid
+## (та же сетка SOLID-тайлов, что порождает коллизии тайлмапа — в данже
+## ромбы изометрии проецируются _tile_at, в мире сетка 16 px). Шаг 3 px
+## мельче полувысоты изо-ромба (8 px) — тонкую стену проскочить нельзя.
+const LOS_STEP := 3.0
+
+## Свободна ли прямая от from до to (стена/непроходимый тайл на пути —
+## ложь). Обе сцены (данж и мир) имеют _tile_is_solid(pos).
+static func line_clear(host, from: Vector2, to: Vector2) -> bool:
+    return not wall_point(host, from, to).is_finite()
+
+## Точка ПЕРВОЙ стены на линии (для визуала «удар/взгляд упёрся в стену»);
+## Vector2.INF, если прямой путь чист. Шаг LOS_STEP, концы отрезка не
+## проверяем — на них стоят сам стрелок и сама цель.
+## СЭММЕТРИЯ: сэмплы идут всегда из канонического конца отрезка
+## (меньшая точка), поэтому line_clear(a,b) == line_clear(b,a) — фаза
+## сэмплов не зависит от того, кто «от», кто «до». Без этого линия
+## могла быть «чиста» в одну сторону и «заблокирована» в обратную.
+static func wall_point(host, from: Vector2, to: Vector2) -> Vector2:
+    var a := from
+    var b := to
+    if b.x < a.x or (absf(b.x - a.x) < 0.001 and b.y < a.y):
+        var swap := a
+        a = b
+        b = swap
+    var delta := b - a
+    var dist := delta.length()
+    if dist <= LOS_STEP:
+        return Vector2.INF
+    var dir := delta / dist
+    var d := LOS_STEP
+    while d < dist:
+        var probe := a + dir * d
+        if host._tile_is_solid(probe):
+            return probe
+        d += LOS_STEP
+    return Vector2.INF
+
+## Урон от атаки проходит, только если цель видна (нет стены между).
+## Исключения (AoE/наскоки/специальные способности, которым прохождение
+## сквозь препятствия нужно ПО ЗАМЫСЛУ) не зовут эту проверку вовсе —
+## см. явные пометки в вызывающем коде.
+static func target_reachable(host, from: Vector2, to: Vector2) -> bool:
+    return line_clear(host, from, to)
+
 static func telegraph_ms(elite: bool) -> int:
         return TELEGRAPH_ELITE_MS if elite else TELEGRAPH_MS
 
@@ -293,7 +353,7 @@ static func telegraph_ready(rec: Dictionary) -> bool:
 ## rec — запись врага/демона/Королевы: sprite, node и пр.
 static func begin_telegraph(host, rec: Dictionary, elite: bool) -> void:
         rec["tell_until"] = Time.get_ticks_msec() + telegraph_ms(elite)
-        var spr: AnimatedSprite2D = rec["sprite"]
+        var spr: Node2D = rec["sprite"]
         var base_scale: Vector2 = spr.scale
         rec["tell_scale"] = base_scale
         var tell := telegraph_ms(elite) / 1000.0
@@ -319,7 +379,7 @@ static func end_telegraph(host, rec: Dictionary) -> void:
         if tw != null and tw.is_valid():
                 tw.kill()
         rec.erase("tell_tween")
-        var spr: AnimatedSprite2D = rec["sprite"]
+        var spr: Node2D = rec["sprite"]
         spr.modulate = Color.WHITE
         if rec.has("tell_scale"):
                 spr.scale = rec["tell_scale"]

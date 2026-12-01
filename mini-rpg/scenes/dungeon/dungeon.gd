@@ -56,6 +56,23 @@
 ##   блокируют путь — только страх и урон;
 ## - босс данжа 4 Шуб-Ниггурат (п.10): веер спор, полчища детенышей на
 ##   порогах ХП, фаза 2 «сад гаснет».
+## Шаг 38: HD-ТЕКСТУРЫ и ПОЛУПРОЗРАЧНЫЕ БЛИЖНИЕ СТЕНЫ.
+## 1) Все атласы и спрайты объектов перерисованы в разрешении 2x
+##    (клетки пола 32x16, блоки стен 32x48, пропы x2): TileMapLayer рисуется
+##    со scale ISO_TEX_SCALE=0.5 — мировая геометрия прежняя, а плотность
+##    текселей удвоилась; координаты тем умножаются на 2 (см. _ac).
+## 2) СТЕНА МЕЖДУ КАМЕРОЙ И СУЩНОСТЬЮ СТАНОВИТСЯ ПОЛУПРОЗРАЧНОЙ: если за
+##    стеной (в коридоре, на юг от сущности) стоит герой, враг или союзник,
+##    стена/дверь рисуются альтернативным тайлом с modulate-альфой
+##    (ступени GHOST_RUNG_ALPHA) — игрока и врагов видно сквозь ближние стены.
+## ШАГ 43 (этап «чистый кадр»):
+## 1) перекрытие обзора — «лестница» прозрачности (3 ступени) с гистерезисом
+##    и плавным восстановлением; сектор стен «между камерой и героем» при
+##    повёрнутой камере; крупный реквизит/факелы гаснут вместе со стеной;
+##    тёмный ореол героя для контраста за полупрозрачным фасадом;
+## 2) свет: канвы этажей нейтрально-холодные, факелы без пересветов,
+##    свет героя без жёлтого налёта (атласы пола/стен успокоены в
+##    tools/gen_visual_step43.py — шум/полосы/неоновые «glow»-тайлы).
 extends Node2D
 
 const WORLD_SCENE := "res://scenes/world/world.tscn"
@@ -74,7 +91,7 @@ const CHAR_W := 24
 const CHAR_H := 32
 
 ## Шаг 10/11: экран ходьба + консоль UI — та же геометрия, что у мира.
-const UI_BAR_H := 112.0
+const UI_BAR_H := 90.0   # шаг 44: панель ниже (~20%), слоты центрированы
 const WALK_H := 640.0 - UI_BAR_H
 const BAR_JOY_POS := Vector2(2, 6)
 const BAR_HERO_POS := Vector2(110, 6)
@@ -82,8 +99,11 @@ const BAR_BUTTONS_X := 854.0   # шаг 27: ПК-консоль 960 px — кн�
 const BAR_BTN_SIZE := Vector2(100, 24)   # шаг 27: укрупнены под ПК
 const BAR_BTN_STEP := 26.0   # шаг 21: кнопок четыре (МЕНЮ/СУМКА/СОХРАНИТЬ/ЗАГРУЗИТЬ)
 
-## Общие тайлы атласа assets/tilesets/dungeon_tiles.png (шаг 15):
-## стены/полы/свечение берутся из темы этажа, остальное — фикс. координаты.
+## Шаг 38: HD (2x) атласы dungeon_tiles_iso_floor.png (256x416) и
+## dungeon_tiles_iso_wall.png (256x2016): та же ЛОГИЧЕСКАЯ сетка координат
+## (8 колонок, ряды тем шага 35, окна 26..41), но каждая клетка 2x
+## (пол 32x16, блок стены 32x48). TileSet.tile_size тоже 2x — слой рисуется
+## со scale ISO_TEX_SCALE=0.5, мировая сетка прежняя.
 const TILE_COLUMN := Vector2i(1, 0)
 const TILE_BONES := Vector2i(3, 1)
 const TILE_WEB := Vector2i(3, 2)
@@ -93,6 +113,92 @@ const TILE_MOSAIC := Vector2i(2, 3)
 const TILE_UP := Vector2i(0, 2)
 const TILE_DOWN := Vector2i(1, 2)
 const TILE_EXIT := Vector2i(2, 2)
+
+## Шаг 35: мир крупнее и разнообразнее — объекты этажа масштабируются,
+## лестницы/портал — отдельные спрайты, камера ближе к герою.
+## Шаг 38: холсты спрайтов 2x — масштабы поделены на 2 (мировой размер
+## прежний, плотность текселей удвоена; h*s в _iso_obj_off не изменилось).
+const PROP_SCALE := 0.7        # бочки/ящики/мешки/фонарь/трон
+const ANIM_PROP_SCALE := 0.65  # жаровни/кристаллы
+const TORCH_SCALE := 0.65      # факелы
+const CHEST_SCALE := 0.675     # сундуки
+const DOOR_SCALE := 0.65       # запертые двери
+const STAIRS_SCALE := 0.75     # лестницы/портал
+const CAMERA_ZOOM := 2.0       # камера в подземелье ближе к герою
+## Шаг 36: ИЗОМЕТРИЯ. Пол рисуется ромбами (TileSet TILE_SHAPE_ISOMETRIC),
+## стены — БЛОКАМИ: ромб-верх + два видимых фасада. Сетка игры остаётся
+## квадратной: все переводы «сетка <-> мир» идут через
+## TileMapLayer.map_to_local / local_to_map (см. iso_pos/_tile_at).
+## Ввод и бой работают в ЭКРАННЫХ координатах — WASD ощущается как в мире,
+## а логика (комнаты, ключи, двери, сундуки, ИИ) не меняется вовсе.
+## Шаг 38: атласы 2x — клетка TileSet 32x16, слой ужат вдвое (scale 0.5):
+## ISO_WALL_H — ВЫСОТА ФАСАДА СТЕНЫ В МИРЕ, px. Шаг 42: стены вдвое выше
+## (32 px вместо 16): в атласе 64 текселя фасада (тайл 32x80 при x2-атласе),
+## потолок комнаты визуально в 2 раза выше, коллизия (ромб клетки) прежняя.
+const ISO_WALL_H := 32         # высота фасада стены в мире, px
+const ISO_TEX_SCALE := 0.5     # слой TileMapLayer ужат: атлас 2x
+const ISO_FLOOR_TEX := "res://assets/tilesets/dungeon_tiles_iso_floor.png"
+const ISO_WALL_TEX := "res://assets/tilesets/dungeon_tiles_iso_wall.png"
+## Сдвиг текстуры блока: ромб клетки лежит в НИЖНЕЙ части региона 32x48.
+## Сдвиг текстуры блока стены: ромб-верх совпадает с клеткой, фасад
+## свисает ВНИЗ на ISO_WALL_H. Общий вид: (0, ISO_WALL_H) — при высоте 32
+## сдвиг 32 (атласные px), при 16 было (0, 16).
+const ISO_WALL_ORIGIN := Vector2i(0, 32)
+## Шаг 37/38: ОКНА — ряды 26..41 атласа стен (16 тем x 3 варианта:
+## арка/решёт/роза), стекло светится цветом темы. Окно появляется только
+## на стенах, чей фасад смотрит в помещение, с шансом WINDOW_CHANCE %.
+const WINDOW_ROW_DELTA := 16
+const WINDOW_CHANCE := 16
+const STAIRS_UP_TEX := "res://assets/sprites/dungeon/stairs_up.png"
+const STAIRS_DOWN_TEX := "res://assets/sprites/dungeon/stairs_down.png"
+const PORTAL_TEX := "res://assets/sprites/dungeon/portal.png"
+## Шаг 37/38: все объекты по ИЗОГЕОМЕТРИИ (ромбы 2:1 + фасады), холсты 2x.
+## Высоты холстов спрайтов (в текселях 2x) — для оффсета «основание на ромбе».
+const PROP_ISO_H := {          # бочки/ящики/мешки/фонарь/трон
+    "barrel": 40, "crate": 36, "sacks": 28, "lantern": 52, "throne": 60,
+}
+const ANIM_PROP_ISO_H := {     # факел/жаровня/кристаллы
+    "torch": 44, "brazier": 40, "crystal": 44, "crystal_violet": 44,
+}
+const CHEST_ISO_H := 32        # сундук (закрытый/открытый — один холст)
+const DOOR_SPRITE_OFF := Vector2(0, ISO_WALL_H - 8)   # дверь на фасаде (шаг 42: выше с стеной)
+const STAIRS_ISO_OFF := -21.0  # лестницы 56x68 (посадка чуть ниже ромба)
+const PORTAL_ISO_OFF := -11.5  # кольцо портала 60x36 на полу
+
+## Шаг 38/43: ПЕРЕКРЫТИЕ ОБЗОРА. Стена/дверь/крупный реквизит гаснет, когда
+## за её фасадом (сущность к северу от стены) стоит герой, враг или союзник.
+## Силуэт блока 2:1 покрывает клетки к югу-востоку (GHOST_OFFSETS; замер
+## шага 43 добавил дальнюю диагональ (3,3) — высокую куклу накрывает и она).
+## ШАГ 43: вместо мгновенного переключения — «лестница» прозрачности
+## (3 ступени), гистерезис входа/выхода и плавное восстановление; при
+## повёрнутой камере (|yaw| > 60° от вида по умолчанию) дополнительно
+## гаснут стены сектора «между камерой и героем» — комната не превращается
+## в «стену перед носом». Коллизии, навигация и интерактив не меняются.
+const GHOST_RUNG_ALPHA := [1.0, 0.72, 0.5, 0.36]  # ступени; 0 = непрозрачно
+const GHOST_RUNG_DOWN := 0.09      # сек на ступень при скрытии
+const GHOST_RUNG_UP := 0.13        # сек на ступень при восстановлении
+const GHOST_ENTER_HOLD := 0.12     # гистерезис: «хотим» до старта скрытия
+const GHOST_EXIT_HOLD := 0.45      # гистерезис: «не хотим» до возврата
+const GHOST_TICK_EVERY := 3        # кадров физики между пересчётами (~20 Гц)
+## Сектор «между камерой и героем» при повёрнутой камере: стены в радиусе
+## GHOST_NEAR_R клеток, ближе к камере (o·near >= 8 px), поперёк не шире
+## GHOST_NEAR_PERP клеток — гаснут ТОЛЬКО для обзора.
+const GHOST_NEAR_R := 9
+const GHOST_NEAR_PERP := 5.5
+const GHOST_NEAR_COS := 0.5        # |cos(yaw)| < 0.5 — камера сбоку/сзади
+## ШАГ 44: верхняя ступень ghost-лестницы — CUTAWAY: вместо полупрозрачной
+## стены ставятся cut-координаты атласа (нижние ряды-копии с прозрачным
+## верхом и сохранённой нижней кромкой; gen_visual_step44.py). Герой виден
+## целиком, «срез» стены читается. Если атлас без cut-рядов (старый файл) —
+## откат на альфа-ступень 0.36. Тёмный ореол героя удалён (коричневые
+## пятна): его роль полностью играет cutaway.
+const WALL_CUT_KEEP_ALPHA := 0.36  # fallback-альфа, если cut-рядов нет
+const GHOST_OFFSETS := [
+    Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1),
+    Vector2i(2, 0), Vector2i(0, 2), Vector2i(2, 1), Vector2i(1, 2),
+    Vector2i(2, 2), Vector2i(3, 1), Vector2i(1, 3),
+    Vector2i(3, 2), Vector2i(2, 3), Vector2i(3, 3),
+]
 
 ## Параметры удара героя (шаг 7): те же, что в мире.
 const STRIKE_RANGE := 28.0
@@ -140,6 +246,25 @@ const PORTAL_COLOR_B := Color(1.0, 0.84, 0.2, 0.5)
 const PROP_BREAK_GOLD_HINT := "Бочка разлетелась щепками: +%d золота."
 const PROP_BREAK_EMPTY_HINT := "Бочка пуста: только пыль и сквозняк."
 const PROP_SACKS_HINT := "Мешок развязался: +%d золота."
+## Шаг 34: ЗАПЕРТЫЕ КОМНАТЫ — двери и одноразовые ключи (key_door).
+## Ключ падает из бочек/ящиков, сундуков и с врагов; подходит к ЛЮБОЙ
+## запертой двери любого этажа (лежит в сумке, переносится между этажами
+## и сохраняется в сейве).
+## Шаг 37: в данже дверь ИЗОМЕТРИЧЕСКАЯ (door_iso.png, 16x24 — накладка
+## на фасады блока стены); старый door_dungeon.png (32x16, вид сверху)
+## остался двери замка в world.gd.
+const DOOR_TEX_PATH := "res://assets/sprites/props/door_iso.png"
+const DOOR_LOCKED_HINT := "Заперто. Нужен ключ — они падают из бочек, сундуков и врагов."
+const DOOR_OPEN_HINT := "Ключ повернулся — запертая комната открыта!"
+const DOOR_NAME := "Запертая дверь"
+const PROP_KEY_HINT := "В бочке нашёлся ключ от запертых комнат!"
+const CHEST_KEY_HINT := "Под добром сундука — ключ от запертых комнат!"
+const FOE_KEY_HINT := "%s уронил ключ от запертых комнат!"
+## Шансы выпадения ключа (шаг 34): бочка/ящик, сундук, обычный враг
+## (у элиты шанс вдвое выше).
+const PROP_KEY_CHANCE := 22
+const CHEST_KEY_CHANCE := 20
+const FOE_KEY_CHANCE := 7
 const CRYSTAL_MANA_HINT := "Кристалл отдал свою силу: +%d маны."
 const CRYSTAL_HP_HINT := "Кристалл обжог ладони: +%d хп."
 const CRYSTAL_USED_HINT := "Кристалл потух: сила забрана."
@@ -170,10 +295,13 @@ const SHUB_PHASE2_SPEED := 58.0        # скорость в фазе 2 (px/с, 
 const SHUB_WHISPER_CD := 12.0          # период шёпота Козни (с)
 const SHUB_SUMMON_COUNT := 2           # детенышей на порог
 
-## Сундуки (шаг 14): спрайты 16×16 (chest_closed/chest_open), открытие —
-## клик по сундуку или E рядом. Таблицы добычи — Loot.chest_loot.
-const CHEST_CLOSED_TEX := "res://assets/sprites/chest_closed.png"
-const CHEST_OPEN_TEX := "res://assets/sprites/chest_open.png"
+## Сундуки (шаг 14): открытие — клик по сундуку или E рядом. Таблицы
+## добычи — Loot.chest_loot. С шага 39 в ДАНЖЕ живут HD-копии
+## (chest_closed_hd/open_hd); старые 16x16 (chest_closed/open) — снова
+## у главного меню и хаба (восстановлены после HD-перерисовки шага 38;
+## генератор tools/gen_chests_step39.py).
+const CHEST_CLOSED_TEX := "res://assets/sprites/chest_closed_hd.png"
+const CHEST_OPEN_TEX := "res://assets/sprites/chest_open_hd.png"
 const CHEST_GOLD_HINT := "В сундуке звенело золото: +%d."
 const CHEST_ITEM_HINT := "В сундуке нашлось: %s."
 const CHEST_EMPTY_HINT := "Сундук пуст: только пыль и чужие мечты."
@@ -183,30 +311,32 @@ const CHEST_EMPTY_HINT := "Сундук пуст: только пыль и чу�
 ## Реквизит этажей (шаг 15): факелы у стен, жаровни и трон в зале босса,
 ## бочки/ящики/мешки в комнатах, кристаллы в сокровищнице и чертогах.
 const PROP_TEX := {
-    "barrel": "res://assets/sprites/props/barrel.png",
-    "crate": "res://assets/sprites/props/crate.png",
-    "sacks": "res://assets/sprites/props/sacks.png",
-    "lantern": "res://assets/sprites/props/lantern.png",
-    "throne": "res://assets/sprites/props/throne.png",
+    "barrel": "res://assets/sprites/props/barrel_hd.png",
+    "crate": "res://assets/sprites/props/crate_hd.png",
+    "sacks": "res://assets/sprites/props/sacks_hd.png",
+    "lantern": "res://assets/sprites/props/lantern_hd.png",
+    "throne": "res://assets/sprites/props/throne_hd.png",
 }
 ## Многокадровые пропы (анимированные).
 const PROP_ANIM := {
-    "torch": ["res://assets/sprites/props/torch_0.png",
-        "res://assets/sprites/props/torch_1.png",
-        "res://assets/sprites/props/torch_2.png"],
-    "brazier": ["res://assets/sprites/props/brazier_0.png",
-        "res://assets/sprites/props/brazier_1.png",
-        "res://assets/sprites/props/brazier_2.png"],
-    "crystal": ["res://assets/sprites/props/crystal_0.png",
-        "res://assets/sprites/props/crystal_1.png"],
-    "crystal_violet": ["res://assets/sprites/props/crystal_violet_0.png",
-        "res://assets/sprites/props/crystal_violet_1.png"],
+    "torch": ["res://assets/sprites/props/torch_0_hd.png",
+        "res://assets/sprites/props/torch_1_hd.png",
+        "res://assets/sprites/props/torch_2_hd.png"],
+    "brazier": ["res://assets/sprites/props/brazier_0_hd.png",
+        "res://assets/sprites/props/brazier_1_hd.png",
+        "res://assets/sprites/props/brazier_2_hd.png"],
+    "crystal": ["res://assets/sprites/props/crystal_0_hd.png",
+        "res://assets/sprites/props/crystal_1_hd.png"],
+    "crystal_violet": ["res://assets/sprites/props/crystal_violet_0_hd.png",
+        "res://assets/sprites/props/crystal_violet_1_hd.png"],
 }
 ## Мягкий радиальный свет (glow.png, аддитивное смешение): факелы,
 ## жаровни, кристаллы и сам герой — чтобы темнота жила.
 const GLOW_TEX_PATH := "res://assets/sprites/props/glow.png"
-const TORCH_LIGHT_COLOR := Color(1.0, 0.62, 0.24, 0.5)
-const PLAYER_LIGHT_COLOR := Color(1.0, 0.9, 0.72, 0.38)
+## Шаг 43: факелы остаются тёплыми, но без пересветов (альфа ниже);
+## свет героя — нейтрально-холодный (жёлтый налёт вокруг героя убран).
+const TORCH_LIGHT_COLOR := Color(1.0, 0.66, 0.3, 0.30)   # шаг 44: без пересвета
+const PLAYER_LIGHT_COLOR := Color(0.93, 0.95, 1.0, 0.34)
 
 ## Диалог босса (шаг 13): если мы видели его у края мира — он узнаёт героя.
 ## Битва начинается, когда диалог закроется (обязательный босс). Шаг 16:
@@ -227,13 +357,15 @@ var _fx: Node2D = null               # частицы/цифры урона по
 var _ground: TileMapLayer = null
 var _entities: Node2D = null
 var player: CharacterBody2D = null
-var _player_sprite: AnimatedSprite2D = null
+var _player_sprite = null              # шаг 40: кукла CharDoll (или запасной AnimatedSprite2D)
+var _doll_stage: DollStage = null     # шаг 40: сцена 3D-кукол персонажей
 var _camera: Camera2D = null
 var _joystick: Control = null
 var _walk_holder: SubViewportContainer = null
 var _walk_view: SubViewport = null
 var _hud_bar: Control = null
 var _hud_gold: Label
+var _hud_keys: Label = null            # шаг 34: счётчик одноразовых ключей
 var _hud_hp: ProgressBar
 var _hud_mana: ProgressBar
 var _hud_xp: ProgressBar                # полоса опыта (шаг 19)
@@ -249,6 +381,11 @@ var _dungeon_id := "dungeon_1"       # какое подземелье откр�
 var _floor_num := 1                  # текущий этаж (1..4)
 var _foes: Array[Dictionary] = []    # противники этажа (включая босса)
 var _stairs_up: Dictionary = {}      # {"pos": Vector2, "area": Area2D}
+# шаг 39: кэш A* для навигации врагов (FoeNav.build при сборке этажа
+# и при открытии запертой двери)
+var _nav_astar: AStar2D = null
+var _nav_w := 0
+var _nav_h := 0
 var _stairs_down: Dictionary = {}
 var _stairs_exit: Dictionary = {}
 var _chests: Array[Dictionary] = []  # сундуки этажа (шаг 14): тайл, спрайт, открыт
@@ -302,6 +439,19 @@ var _orbit_left := 0.0                   # сколько секунд мечи 
 var _werewolf_visual := false            # шаг 32: спрайт бомжа = оборотень
 ## Шаг 24: интерактивный реквизит, щупальца из стен.
 var _interactives: Array[Dictionary] = []   # бочки/кристаллы/фонари этажа
+## Шаг 34: запертые двери этажа: {"tile", "pos", "node", "sprite", "opened"}
+var _doors: Array[Dictionary] = []
+## Шаг 38/43: стены/двери этажа (клетка -> координаты атласа) и состояния
+## «призраков» — лестница прозрачности (см. _update_wall_ghosts): клетка ->
+## {"want", "since", "rung", "next"}; спрайты (двери/реквизит) — отдельно.
+var _wall_cells := {}
+var _ghost_cells := {}
+var _ghost_spr := {}                      # спрайт -> состояние лестницы
+var _ghost_props: Array = []               # крупный реквизит, гаснущий с стеной
+var _ghost_tick := 0                      # кадров до пересчёта наборов
+var _wall_rung_shown := {}                # клетка -> применённая ступень
+var _hero_occluded := false                # героя перекрывает стена (шаг 43)
+var _wall_cut_off := 0                     # шаг 44: отступ cut-рядов в атласе (0 = нет)
 var _wall_tentacles: Array[Dictionary] = [] # живые щупальца из стен
 var _tentacle_timer := 5.0                  # до следующей вылазки щупалец
 var _tentacle_hint_shown := false
@@ -316,6 +466,16 @@ var _dialogue_closed_at := -10000
 var _player_dead := false
 var _death_layer: CanvasLayer = null
 var _player_flash_tween: Tween
+## Шаг 41: вращение камеры зажатым КОЛЕСИКОМ мыши — орбита вокруг героя.
+var _cam_drag := false               # колесо зажато — тянем вращение
+var _cam_yaw := 0.0                  # текущий угол камеры (рад, вокруг игрока)
+var _cam_yaw_to := 0.0               # целевой угол — плавный доворот
+var _cam_anchor := Vector2.ZERO       # плавный анкер камеры (быв. smoothing)
+const CAM_ROT_SENS := 0.0042         # рад на пиксель горизонтали мыши
+const CAM_ROT_RATE := 9.0            # скорость доворота, рад/сек
+## Шаг 41: синхронизация урона с АКТИВНОЙ фазой замаха куклы — удар
+## «навис» и обрушивается в момент замаха, а не мгновенно по кнопке.
+var _pending_strike := {}            # {"dir": Vector2, "left": сек, ...}
 ## Шаг 19: звук, следы снарядов, попап добычи и празднование уровня.
 var _weapon_tex_cache := {}          # иконки оружия для видимого взмаха
 var _slash_tex: Texture2D = null
@@ -338,6 +498,7 @@ var _leap_flight: Dictionary = {}         # полёт варвара на вр�
 ## смену сцены, поэтому в _exit_tree их нужно отвязать — иначе после
 ## ухода из подземелья мёртвая лямбда падает на первом же изменении золота.
 var _cb_gold: Callable
+var _cb_keys: Callable                # шаг 34: счётчик ключей в HUD
 var _cb_equipped: Callable
 var _cb_armor: Callable              # шаг 30: перерисовка иконки брони в HUD
 var _cb_hp: Callable
@@ -351,6 +512,10 @@ func _ready() -> void:
     # шаг 27: боевая случайность (разброс/криты/комбо) — в живой игре;
     # в тестовом прогоне (предок из res://tests/) выключена — детерминизм
     Game.combat_variance = not Game.under_test(self)
+    # шаг 40: сцена 3D-кукол персонажей — ДО сбора этажа (враги спавнятся в ней)
+    _doll_stage = DollStage.new()
+    _doll_stage.name = "DollStage"
+    add_child(_doll_stage)
     _shadow_tex = load("res://assets/sprites/props/shadow.png")
     _bolt_tex = load("res://assets/sprites/icons/magic_bolt.png")
     _glow_tex = load(GLOW_TEX_PATH)
@@ -366,6 +531,8 @@ func _ready() -> void:
     # шаг 30: пауза на Escape — последней, чтобы перехватывать Esc раньше данжа
     _pause_menu = PauseMenu.attach(self)
     Game.hp_changed.connect(_on_player_hp_changed)
+    # шаг 41: смена экипировки сразу отражается на модели героя в руке
+    Game.equipped_changed.connect(_on_equipped_changed)
     _dialogue = DialogueUI.new()
     add_child(_dialogue)
     _dialogue.bottom_reserve = UI_BAR_H + 8.0
@@ -394,6 +561,9 @@ func _exit_tree() -> void:
     # шаг 18: неуязвимость/щит не переживают смену сцены
     Game.hero_immune = false
     Game.guard_active = false
+    # шаг 41: сигнал экипировки тоже не должен переживать сцену
+    if Game.equipped_changed.is_connected(_on_equipped_changed):
+        Game.equipped_changed.disconnect(_on_equipped_changed)
     # шаг 31: хп призывов пишется в Game — в новой сцене они уже ждут
     Minions.stash_allies(self)
     # шаг 19: эмбиент и сигналы опыта не переживают смену сцены
@@ -408,6 +578,7 @@ func _exit_tree() -> void:
     if Game.hp_changed.is_connected(_on_player_hp_changed):
         Game.hp_changed.disconnect(_on_player_hp_changed)
     _disconnect_cb(Game.gold_changed, _cb_gold)
+    _disconnect_cb(Game.inventory_changed, _cb_keys)   # шаг 34
     _disconnect_cb(Game.equipped_changed, _cb_equipped)
     _disconnect_cb(Game.armor_changed, _cb_armor)   # шаг 30: иконка брони
     _disconnect_cb(Game.hp_changed, _cb_hp)
@@ -476,17 +647,25 @@ func _load_floor(floor_num: int) -> void:
         _dungeon_id)
     _grid = level["grid"]
     _theme = DungeonBestiary.theme_for_floor(_floor_num, _dungeon_id)
+    # шаг 35: пулы вариантов стен/полов обязаны пересобираться под ТЕМУ
+    # нового этажа (иначе кладка этажа 2+ остаётся от темы этажа 1)
+    _build_variant_pools()
 
     _level_root = Node2D.new()
     _level_root.name = "Level"
     _world.add_child(_level_root)
 
-    # фон: глухая тьма подземелья (звёзд здесь нет)
+    # фон: глухая тьма подземелья (звёзд здесь нет).
+    # Шаг 36: в изометрии карта — РОМБ: от (0,0) вверху до юго-восточного
+    # угла внизу; шире за счёт левого/правого крыльев (линии x=const).
     var bg := ColorRect.new()
     bg.color = Color(0.015, 0.012, 0.022)
-    bg.size = Vector2(DungeonBestiary.MAP_W * 16.0 + 400.0,
-        DungeonBestiary.MAP_H * 16.0 + 400.0)
-    bg.position = Vector2(-200, -200)
+    bg.position = Vector2(-float(DungeonBestiary.MAP_H) * 8.0 - 140.0,
+        -float(ISO_WALL_H) - 100.0)
+    bg.size = Vector2(float(DungeonBestiary.MAP_W + DungeonBestiary.MAP_H)
+        * 8.0 + 280.0,
+        float(DungeonBestiary.MAP_W + DungeonBestiary.MAP_H) * 4.0
+        + float(ISO_WALL_H) + 200.0)
     _level_root.add_child(bg)
 
     # приглушённый «воздух» этажа (шаг 15): темнота, которую оживляют
@@ -502,17 +681,18 @@ func _load_floor(floor_num: int) -> void:
     _build_tiles()
     _build_entities()
     _spawn_props(level)   # факелы, жаровни, кристаллы, бочки, трон
+    _spawn_doors(level)   # шаг 34: запертые двери (если на этаже есть)
 
     # лестницы
     _stairs_up = {}
     _stairs_down = {}
     _stairs_exit = {}
     var up: Vector2i = level["up"]
-    _register_stairs(_stairs_up, STAIRS_UP_NAME, up, "_use_stairs_up", TILE_UP)
+    _register_stairs(_stairs_up, STAIRS_UP_NAME, up, "_use_stairs_up")
     var down: Vector2i = level["down"]
     if down.x >= 0:
         _register_stairs(_stairs_down, STAIRS_DOWN_NAME, down,
-            "_use_stairs_down", TILE_DOWN)
+            "_use_stairs_down")
 
     # враги (шаг 15): у каждого спавна свой вид и флаг «элитного чемпиона»
     _foes.clear()
@@ -535,6 +715,7 @@ func _load_floor(floor_num: int) -> void:
             else Vector2i(DungeonBestiary.MAP_W / 2, 10))
 
     _build_player(level["spawn"])
+    FoeNav.build(self)   # шаг 39: A* по текущей сетке этажа
     _update_progress_label()
     _show_floor_intro(boss_present)
 
@@ -549,12 +730,20 @@ func _clear_level() -> void:
     _bolts.clear()
     _foe_bolts.clear()
     _foes.clear()
+    _pending_strike = {}   # шаг 41: незавершённый замах не переживает этаж
     _boss_hostile = false
     _boss_dialog_done = false
     _boss_defeated_here = false
     _chests.clear()
     _interactives.clear()
+    _doors.clear()
     _wall_tentacles.clear()
+    _wall_cells.clear()   # шаг 38: реестр стен/дверей нового этажа
+    _ghost_cells.clear()
+    _ghost_spr.clear()      # шаг 43: лестница прозрачности нового этажа
+    _ghost_props.clear()
+    _wall_rung_shown.clear()
+    _ghost_tick = 0
     _stairs_up = {}
     _stairs_down = {}
     _stairs_exit = {}
@@ -563,54 +752,158 @@ func _clear_level() -> void:
     _level_root = null
     _ground = null
     _entities = null
+    # шаг 41: камера живёт вне мира (walk_view) — убираем за собой
+    if _camera != null and is_instance_valid(_camera):
+        _camera.queue_free()
+    _camera = null
     player = null
 
+## Шаг 36/38: изометрический тайлсет HD (2x). Два источника: полы-ромбы
+## 32x16 и стены-блоки 32x48 с ромбом-верхом и фасадами; координаты клеток
+## — логические (как в атласе шага 35). Слой TileMapLayer ужат вдвое
+## (ISO_TEX_SCALE) — мир прежний, плотность текселей удвоена.
+## Коллизия стен — РОМБ клетки (в локальных координатах слоя: 2x).
 func _build_tiles() -> void:
-    var atlas_tex: Texture2D = load("res://assets/tilesets/dungeon_tiles.png")
     var tileset := TileSet.new()
-    tileset.tile_size = Vector2i(16, 16)
+    tileset.tile_size = Vector2i(32, 16)
+    tileset.tile_shape = TileSet.TILE_SHAPE_ISOMETRIC
+    tileset.tile_layout = TileSet.TILE_LAYOUT_DIAMOND_DOWN
     tileset.add_physics_layer()
     tileset.set_physics_layer_collision_layer(0, 1)
-    var source := TileSetAtlasSource.new()
-    source.texture = atlas_tex
-    source.texture_region_size = Vector2i(16, 16)
-    var source_id := tileset.add_source(source)
-    _tile_source_id = source_id
-    var half := 8.0
-    var square := PackedVector2Array([
-        Vector2(-half, -half), Vector2(half, -half),
-        Vector2(half, half), Vector2(-half, half),
+    # пол: ромбы 32x16
+    var floor_src := TileSetAtlasSource.new()
+    floor_src.texture = load(ISO_FLOOR_TEX)
+    floor_src.texture_region_size = Vector2i(32, 16)
+    _tile_source_id = tileset.add_source(floor_src)
+    # стены: блоки 32x48 — ромб-верх + фасады (высота ISO_WALL_H в мире)
+    var wall_src := TileSetAtlasSource.new()
+    wall_src.texture = load(ISO_WALL_TEX)
+    wall_src.texture_region_size = Vector2i(32, 2 * (8 + ISO_WALL_H))
+    _wall_source_id = tileset.add_source(wall_src)
+    # шаг 44: cutaway-ряды дописаны во вторую половину атласа стен
+    # (gen_visual_step44.py); если атлас старый (без копий) — fallback на
+    # альфа-ступень, игра работает как в шаге 43
+    var wall_rows := int((wall_src.texture as Texture2D).get_height()
+        / wall_src.texture_region_size.y)
+    if wall_rows >= 2 * 42 and wall_rows % 2 == 0:
+        _wall_cut_off = wall_rows / 2
+    var diamond := PackedVector2Array([
+        Vector2(-16, 0), Vector2(0, -8), Vector2(16, 0), Vector2(0, 8),
     ])
     _ground = TileMapLayer.new()
     _ground.name = "Ground"
     _ground.tile_set = tileset
+    # шаг 38: атлас 2x — слой рисуется ужатым вдвое (мир не меняется)
+    _ground.scale = Vector2(ISO_TEX_SCALE, ISO_TEX_SCALE)
+    # шаг 36: Y-sort — стены-блоки и сущности сортируются ВМЕСТЕ:
+    # герой за стеной прячется за фасадом, перед стеной — виден целиком
+    _level_root.y_sort_enabled = true
+    _ground.y_sort_enabled = true
     _level_root.add_child(_ground)
     # тайлы создаются по мере встречи в сетке (шаг 15: стены/полы — из темы)
-    var created := {}
+    var created_floor := {}
+    var created_wall := {}
     for y in DungeonBestiary.MAP_H:
         for x in DungeonBestiary.MAP_W:
             var symbol: String = _grid[y][x]
             var coords := _tile_coord(symbol, x, y)
-            if not created.has(coords):
-                source.create_tile(coords)
-                if DungeonBestiary.SOLID.contains(symbol):
-                    var data := source.get_tile_data(coords, 0)
+            if DungeonBestiary.SOLID.contains(symbol):
+                if not created_wall.has(coords):
+                    wall_src.create_tile(coords)
+                    var data := wall_src.get_tile_data(coords, 0)
+                    data.texture_origin = ISO_WALL_ORIGIN
                     data.add_collision_polygon(0)
-                    data.set_collision_polygon_points(0, 0, square)
-                created[coords] = true
-            _ground.set_cell(Vector2i(x, y), source_id, coords)
+                    data.set_collision_polygon_points(0, 0, diamond)
+                    _make_ghost_alt(wall_src, coords, diamond)
+                    if _wall_cut_off > 0:
+                        var cut := Vector2i(coords.x, coords.y + _wall_cut_off)
+                        wall_src.create_tile(cut)
+                        var cdata := wall_src.get_tile_data(cut, 0)
+                        cdata.texture_origin = ISO_WALL_ORIGIN
+                        cdata.add_collision_polygon(0)
+                        cdata.set_collision_polygon_points(0, 0, diamond)
+                    created_wall[coords] = true
+                _ground.set_cell(Vector2i(x, y), _wall_source_id, coords)
+                _wall_cells[Vector2i(x, y)] = coords
+            else:
+                if not created_floor.has(coords):
+                    floor_src.create_tile(coords)
+                    created_floor[coords] = true
+                _ground.set_cell(Vector2i(x, y), _tile_source_id, coords)
+
+## Шаг 38/43: «призрачные» альтернативы стены — по одной на КАЖДУЮ ступень
+## прозрачности (альтернативные тайлы создаются ПУСТЫМИ: переносим origin,
+## коллизию-ромб). Вызывается строго ОДИН раз на координаты (страховка —
+## created_wall), поэтому без проверок: get_tile_data по несуществующей
+## альтернативе шумит.
+func _make_ghost_alt(wall_src: TileSetAtlasSource, coords: Vector2i,
+        diamond: PackedVector2Array) -> void:
+    for rung in range(1, GHOST_RUNG_ALPHA.size()):
+        wall_src.create_alternative_tile(coords, rung)
+        var gdata := wall_src.get_tile_data(coords, rung)
+        gdata.texture_origin = ISO_WALL_ORIGIN
+        gdata.add_collision_polygon(0)
+        gdata.set_collision_polygon_points(0, 0, diamond)
+        gdata.modulate = Color(1, 1, 1, GHOST_RUNG_ALPHA[rung])
 
 ## Символ сетки -> координаты атласа (шаг 15). Стены/полы/свечение — из
 ## темы этажа; полы таскаются по хэшу клетки, чтобы кладка не монотонила.
+## Шаг 35: пулы вариантов стен/полов темы (ряд var_row атласа: кол. 0-2 —
+## стены, кол. 3-7 — полы). Базовые тайлы дублируются в пуле — встречаются
+## чаще, поэтому кладка не превращается в кашу.
+var _wall_pool: Array = []
+var _floor_pool: Array = []
+var _window_pool: Array = []   # шаг 37: окна темы (3 варианта, ряды 26..41)
+
+func _build_variant_pools() -> void:
+    var wall: Vector2i = _theme.get("wall", Vector2i(0, 0))
+    _wall_pool = [wall, wall]
+    _floor_pool = []
+    var floors: Array = _theme.get("floors", [Vector2i(0, 1)])
+    _floor_pool.append_array(floors)
+    _floor_pool.append_array(floors)
+    var vr := int(_theme.get("var_row", -1))
+    if vr >= 10:
+        for i in range(3):
+            _wall_pool.append(Vector2i(i, vr))
+        for i in range(5):
+            _floor_pool.append(Vector2i(3 + i, vr))
+        # шаг 37: окна темы — ряд var_row + WINDOW_ROW_DELTA (26..41)
+        _window_pool = []
+        for i in range(3):
+            _window_pool.append(Vector2i(i, vr + WINDOW_ROW_DELTA))
+
+## Хэш клетки (шаг 35): стены/полы разнообразнее, без диагональных полос.
+func _cell_hash(x: int, y: int) -> int:
+    return (x * 73856093 + y * 19349663) & 0x7fffffff
+
+## Окно на стене (шаг 37): только если фасад блока смотрит в помещение —
+## соседи по экранным направлениям (x+1,y) и (x,y+1) — не стены. Границы
+## карты считаются стеной, поэтому внешние периметра окон не получают.
+func _window_wall_ok(x: int, y: int) -> bool:
+    for n in [Vector2i(x + 1, y), Vector2i(x, y + 1)]:
+        if n.x < 0 or n.y < 0 or n.x >= DungeonBestiary.MAP_W \
+                or n.y >= DungeonBestiary.MAP_H:
+            continue
+        if not DungeonBestiary.SOLID.contains(_grid[n.y][n.x]):
+            return true
+    return false
+
 func _tile_coord(symbol: String, x: int, y: int) -> Vector2i:
     match symbol:
         "#":
-            var wall: Vector2i = _theme.get("wall", Vector2i(0, 0))
-            return wall
+            if _wall_pool.is_empty():
+                _build_variant_pools()
+            # шаг 37: окна — детерминированно по хэшу клетки, только
+            # на фасадах, смотрящих в помещение
+            if _window_pool.size() == 3 and _window_wall_ok(x, y) \
+                    and _cell_hash(x, y) % 100 < WINDOW_CHANCE:
+                return _window_pool[_cell_hash(x, y + 57) % 3]
+            return _wall_pool[_cell_hash(x, y) % _wall_pool.size()]
         ".":
-            var variants: Array = _theme.get("floors", [Vector2i(0, 1)])
-            var tile: Vector2i = variants[(x * 7 + y * 13) % variants.size()]
-            return tile
+            if _floor_pool.is_empty():
+                _build_variant_pools()
+            return _floor_pool[_cell_hash(x, y) % _floor_pool.size()]
         "g":
             var glow: Vector2i = _theme.get("glow", Vector2i(5, 2))
             return glow
@@ -626,6 +919,11 @@ func _tile_coord(symbol: String, x: int, y: int) -> Vector2i:
             return TILE_CARPET
         "m":
             return TILE_MOSAIC
+        "D":
+            # шаг 34: под спрайтом двери — тайл стены (дверь твёрдая,
+            # пока её не откроют ключом; см. _try_open_door)
+            var door_wall: Vector2i = _theme.get("wall", Vector2i(0, 0))
+            return door_wall
         "<":
             return TILE_UP
         ">":
@@ -635,12 +933,17 @@ func _tile_coord(symbol: String, x: int, y: int) -> Vector2i:
     return Vector2i(0, 1)
 
 var _tile_source_id := 0
+var _wall_source_id := 0
 
 func _build_entities() -> void:
-    _entities = Node2D.new()
-    _entities.name = "Entities"
-    _entities.y_sort_enabled = true
-    _level_root.add_child(_entities)
+    # ШАГ 41 (движение «не по полу, заход на стены»): сущности — ПРЯМЫЕ
+    # дети y_sort-корня этажа, а НЕ обёртка-узел. Раньше узел _entities
+    # рисовался одним куском ПОВЕРХ всего тайлмапа — герой «стоял на
+    # стенах» и стены не скрывали никого за собой. Теперь TileMapLayer
+    # сортирует свои тайлы ВМЕСТЕ с сущностями по Y (проверено пробой):
+    # персонаж за стеной прячется за блоком, перед стеной — поверх фасада.
+    # Переменная _entities остаётся как псевдоним для кода спавна.
+    _entities = _level_root
 
 # ------------------------------------------------ факелы и реквизит (шаг 15)
 
@@ -664,31 +967,35 @@ func _spawn_props(level: Dictionary) -> void:
         _spawn_prop(String(spec["kind"]), spec["tile"])
 
 func _spawn_torch(tile: Vector2i) -> void:
-    var center := Vector2(tile.x * 16.0 + 8.0, tile.y * 16.0 + 8.0)
+    var center := iso_pos(Vector2(tile))   # шаг 36: изометрия
     var node := Node2D.new()
     node.name = "Torch_%d_%d" % [tile.x, tile.y]
     node.position = center
     var glow := Sprite2D.new()
     glow.texture = _glow_tex
     glow.material = _glow_mat
-    glow.scale = Vector2(2.6, 2.6)
+    glow.scale = Vector2(2.0, 2.0)   # шаг 44: компактнее — без пересвета стен
     glow.modulate = TORCH_LIGHT_COLOR
-    glow.position = Vector2(0, -12)
+    glow.position = Vector2(0, -18)   # шаг 37: свет у пламени на стойке
     node.add_child(glow)
     var spr := AnimatedSprite2D.new()
     spr.sprite_frames = _make_prop_frames(PROP_ANIM["torch"], 7.0)
-    spr.position = Vector2(0, -8)
+    spr.position = Vector2(0, _iso_obj_off(ANIM_PROP_ISO_H["torch"],
+        TORCH_SCALE))
+    spr.scale = Vector2(TORCH_SCALE, TORCH_SCALE)   # шаг 35: крупнее
     spr.play("idle")
     node.add_child(spr)
-    # мерцание света: два случайных полутакта в цикле
+    # шаг 43: факел — крупный реквизит, гаснущий с стеной (спрайт; свет остаётся)
+    _ghost_props.append({"spr": spr, "tile": tile})
+    # мерцание света: два случайных полутакта в цикле (шаг 43: спокойнее)
     var tw := node.create_tween().set_loops()
     tw.tween_property(glow, "modulate:a",
-        randf_range(0.3, 0.42), randf_range(0.3, 0.55))
-    tw.tween_property(glow, "modulate:a", 0.5, randf_range(0.3, 0.55))
+        randf_range(0.20, 0.27), randf_range(0.3, 0.55))
+    tw.tween_property(glow, "modulate:a", 0.30, randf_range(0.3, 0.55))
     _entities.add_child(node)
 
 func _spawn_prop(kind: String, tile: Vector2i) -> void:
-    var center := Vector2(tile.x * 16.0 + 8.0, tile.y * 16.0 + 8.0)
+    var center := iso_pos(Vector2(tile))   # шаг 36: изометрия
     var node := Node2D.new()
     node.name = "Prop_%s_%d_%d" % [kind, tile.x, tile.y]
     node.position = center
@@ -698,7 +1005,7 @@ func _spawn_prop(kind: String, tile: Vector2i) -> void:
     body.collision_mask = 0
     var body_shape := CollisionShape2D.new()
     var circle := CircleShape2D.new()
-    circle.radius = 5.5
+    circle.radius = 6.5   # шаг 35: спрайт крупнее — коллизия чуть шире
     body_shape.shape = circle
     body_shape.position = Vector2(0, -2)
     body.add_child(body_shape)
@@ -721,32 +1028,45 @@ func _spawn_prop(kind: String, tile: Vector2i) -> void:
             "body": body, "used": false}
         area.input_event.connect(_on_prop_input.bind(rec))
         _interactives.append(rec)
+    var vis_node: Node2D = null   # шаг 43: визуальный спрайт пропа (для «призрака»)
     if PROP_ANIM.has(kind):
         var spr := AnimatedSprite2D.new()
         spr.sprite_frames = _make_prop_frames(PROP_ANIM[kind], 5.0)
-        spr.position = Vector2(0, -4)
+        # шаг 37: посадка «основание на ромбе» по высоте холста
+        spr.position = Vector2(0, _iso_obj_off(ANIM_PROP_ISO_H.get(kind, 22),
+            ANIM_PROP_SCALE))
+        spr.scale = Vector2(ANIM_PROP_SCALE, ANIM_PROP_SCALE)  # шаг 35
         spr.play("idle")
         node.add_child(spr)
+        vis_node = spr
     else:
         var spr2 := Sprite2D.new()
         spr2.texture = load(String(PROP_TEX.get(kind, PROP_TEX["barrel"])))
-        spr2.position = Vector2(0, -2)
+        spr2.position = Vector2(0, _iso_obj_off(PROP_ISO_H.get(kind, 20),
+            PROP_SCALE))
+        spr2.scale = Vector2(PROP_SCALE, PROP_SCALE)   # шаг 35: крупнее
         node.add_child(spr2)
+        vis_node = spr2
     # Шаг 24: визуальный узел пропа — последний добавленный ребёнок
     if not _interactives.is_empty() \
             and (_interactives.back() as Dictionary)["node"] == node:
-        (_interactives.back() as Dictionary)["sprite"] = \
-            node.get_child(node.get_child_count() - 1)
-    # цветной свет пропа (жаровни/кристаллы/фонарь)
+        (_interactives.back() as Dictionary)["sprite"] = vis_node
+    # цветной свет пропа (жаровни/кристаллы/фонарь) — у источника
     match kind:
         "brazier":
-            _add_prop_glow(node, Color(1.0, 0.5, 0.2, 0.45), Vector2(0, -10), 2.2)
+            _add_prop_glow(node, Color(1.0, 0.5, 0.2, 0.4), Vector2(0, -12), 2.1)
         "crystal":
-            _add_prop_glow(node, Color(0.4, 0.75, 0.9, 0.35), Vector2(0, -8), 1.8)
+            _add_prop_glow(node, Color(0.4, 0.75, 0.9, 0.32), Vector2(0, -12), 1.7)
         "crystal_violet":
-            _add_prop_glow(node, Color(0.7, 0.5, 1.0, 0.35), Vector2(0, -8), 1.8)
+            _add_prop_glow(node, Color(0.7, 0.5, 1.0, 0.32), Vector2(0, -12), 1.7)
         "lantern":
-            _add_prop_glow(node, Color(1.0, 0.8, 0.5, 0.4), Vector2(0, -10), 1.9)
+            _add_prop_glow(node, Color(1.0, 0.8, 0.5, 0.36), Vector2(0, -18), 1.8)
+    # шаг 43: крупный реквизит (троне/жаровня/кристаллы/фонарь/бочка/ящик)
+    # гаснет вместе с перекрывающей сущность стеной (прозрачность спрайта;
+    # коллизии и интерактив не меняются)
+    if vis_node != null and kind in ["throne", "brazier", "crystal",
+            "crystal_violet", "lantern", "barrel", "crate"]:
+        _ghost_props.append({"spr": vis_node, "tile": tile})
     _entities.add_child(node)
 
 func _add_prop_glow(node: Node2D, color: Color, pos: Vector2,
@@ -759,8 +1079,32 @@ func _add_prop_glow(node: Node2D, color: Color, pos: Vector2,
     glow.position = pos
     node.add_child(glow)
 
+## Шаг 36/38: проекция «сетка -> мир» — центр ромба клетки. Пока этаж не
+## собран (_ground == null), работает старая квадратная математика.
+## Слой ужат (ISO_TEX_SCALE): координаты слоя переводятся в мировые.
+func iso_pos(tile: Vector2) -> Vector2:
+    if _ground == null:
+        return Vector2(tile.x * 16.0 + 8.0, tile.y * 16.0 + 8.0)
+    return _ground.map_to_local(Vector2i(roundi(tile.x), roundi(tile.y))) \
+        * ISO_TEX_SCALE
+
+
+## Шаг 37: вертикальный оффсет спрайта, чтобы ОСНОВАНИЕ объекта (низ
+## холста) стояло на ромбе клетки (+3 — чуть ниже центра, 1px «втоплен»
+## в пол). h — высота холста, s — масштаб спрайта.
+func _iso_obj_off(h: int, s: float) -> float:
+    return 3.0 - h * s * 0.5
+
+## Шаг 36/38: обратная проекция «мир -> сетка» (точка внутри ромба клетки).
+func _tile_at(pos: Vector2) -> Vector2i:
+    if _ground == null:
+        return Vector2i(int(floor(pos.x / 16.0)), int(floor(pos.y / 16.0)))
+    return _ground.local_to_map(pos / ISO_TEX_SCALE)
+
+## Ноги сущности: чуть ниже центра ромба — точка остаётся внутри своей
+## клетки (важно для _tile_is_solid под ногами).
 func _feet_pos(tile: Vector2) -> Vector2:
-    return Vector2(tile.x * 16.0 + 8.0, tile.y * 16.0 + 16.0 - 3.0)
+    return iso_pos(tile) + Vector2(0, 2)
 
 func _add_shadow(parent: Node2D, width_scale: float = 1.0) -> void:
     var sh := Sprite2D.new()
@@ -809,8 +1153,8 @@ func _make_hp_bar(hp: int, s: float) -> ProgressBar:
 ## СВЕТ, восходящие искры, крупный спрайт ступеней и подпись — лестницы
 ## теперь видно издалека и хочется подойти. По E — ближайшая в радиусе.
 func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
-        method: String, tile_coord: Vector2i = Vector2i(0, 2)) -> void:
-    var center := Vector2(tile.x * 16.0 + 8.0, tile.y * 16.0 + 8.0)
+        method: String) -> void:
+    var center := iso_pos(Vector2(tile))   # шаг 36: изометрия
     var area := Area2D.new()
     area.input_pickable = true
     area.collision_layer = 4
@@ -825,18 +1169,26 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     marker.name = title
     marker.position = center
     marker.add_child(area)
-    # --- шаг 24: крупный спрайт ступеней (2x2 из атласа, «чанки»)
-    var atlas: Texture2D = load("res://assets/tilesets/dungeon_tiles.png")
-    var big := AtlasTexture.new()
-    big.atlas = atlas
-    big.region = Rect2(tile_coord.x * 16.0, tile_coord.y * 16.0, 16.0, 16.0)
+    # --- шаг 35: настоящий спрайт лестницы/портала вместо плоского тайла:
+    # ступени уходят в темноту (вниз) или к свету сверху (вверх),
+    # выход — золотое кольцо портала
     var spr := Sprite2D.new()
-    spr.texture = big
-    spr.scale = Vector2(1.9, 1.9)
-    spr.position = Vector2(0, -6)
+    match method:
+        "_use_stairs_down":
+            spr.texture = load(STAIRS_DOWN_TEX)
+        "_use_stairs_up":
+            spr.texture = load(STAIRS_UP_TEX)
+        _:
+            spr.texture = load(PORTAL_TEX)
+    spr.scale = Vector2(STAIRS_SCALE, STAIRS_SCALE)
+    # шаг 37: изометрическая посадка — лестница чуть ниже ромба, портал
+    # (кольцо 30x18) — на полу
+    spr.position = Vector2(0, STAIRS_ISO_OFF if method != "_use_stairs_exit" \
+        else PORTAL_ISO_OFF)
     marker.add_child(spr)
     # --- мягкий свет: у лестницы свой оттенок (вверх — синий, вниз —
-    # фиолет, выход/портал — золото)
+    # фиолет, выход/портал — золото). Шаг 39: свет ЛЕЖИТ ЗА спрайтом
+    # (аддитивное пятно больше не заливает ступени) и чуть компактнее
     var color := Color(0.6, 0.75, 1.0, 0.4)
     if method == "_use_stairs_down":
         color = Color(0.7, 0.5, 1.0, 0.42)
@@ -845,10 +1197,11 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     var glow := Sprite2D.new()
     glow.texture = _glow_tex
     glow.material = _glow_mat
-    glow.scale = Vector2(2.2, 2.2)
+    glow.scale = Vector2(1.4, 1.4)
     glow.modulate = color
     glow.position = Vector2(0, -8)
     marker.add_child(glow)
+    marker.move_child(glow, 0)   # свет — за спрайтом лестницы
     var pulse := glow.create_tween().set_loops()
     pulse.tween_property(glow, "modulate:a", color.a * 0.55, 0.9) \
         .set_trans(Tween.TRANS_SINE)
@@ -869,17 +1222,19 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     sparks.color = Color(color.r, color.g, color.b, 0.75)
     sparks.emitting = true
     marker.add_child(sparks)
-    # --- подпись: имя лестницы над ней (как у NPC)
-    var label := Label.new()
-    label.text = title
-    label.position = Vector2(-56, -float(CHAR_H) * 2 - 6)
-    label.size = Vector2(112, 12)
-    label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    label.add_theme_font_size_override("font_size", 8)
-    label.add_theme_color_override("font_color", COLOR_GOLD)
-    label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
-    label.add_theme_constant_override("shadow_offset_y", 1)
-    marker.add_child(label)
+    # --- подпись: имя лестницы над ней (как у NPC); у портала выхода
+    # своя подпись в _spawn_portal — чтобы не дублировать
+    if method != "_use_stairs_exit":
+        var label := Label.new()
+        label.text = title
+        label.position = Vector2(-56, -float(CHAR_H) * 2 - 6)
+        label.size = Vector2(112, 12)
+        label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        label.add_theme_font_size_override("font_size", 8)
+        label.add_theme_color_override("font_color", COLOR_GOLD)
+        label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
+        label.add_theme_constant_override("shadow_offset_y", 1)
+        marker.add_child(label)
     _level_root.add_child(marker)
     store["pos"] = center
     store["area"] = area
@@ -941,7 +1296,7 @@ func _place_exit(tile: Vector2i) -> void:
     _set_grid_cell(tile, "X")
     if _ground != null:
         _ground.set_cell(tile, _tile_source_id, TILE_EXIT)
-    _register_stairs(_stairs_exit, EXIT_NAME, tile, "_use_stairs_exit", TILE_EXIT)
+    _register_stairs(_stairs_exit, EXIT_NAME, tile, "_use_stairs_exit")
     _spawn_portal(_stairs_exit["pos"])
 
 ## Портал в замок (шаг 24, п.1): анимированный выход из данжа — два
@@ -957,12 +1312,14 @@ func _spawn_portal(pos: Vector2) -> void:
     ring_a.material = _glow_mat
     ring_a.scale = Vector2(1.7, 1.7)
     ring_a.modulate = PORTAL_COLOR_A
+    ring_a.position = Vector2(0, -12)   # шаг 37: столб света над кольцом
     node.add_child(ring_a)
     var ring_b := Sprite2D.new()
     ring_b.texture = _glow_tex
     ring_b.material = _glow_mat
     ring_b.scale = Vector2(1.1, 1.1)
     ring_b.modulate = PORTAL_COLOR_B
+    ring_b.position = Vector2(0, -20)
     node.add_child(ring_b)
     # вращение колец в противофазе — портал «живой»
     var ta := ring_a.create_tween().set_loops()
@@ -1049,22 +1406,19 @@ func _free_exit_tile(tile: Vector2i) -> Vector2i:
 ## Сундук этажа: спрайт 16×16, маленькое тело (блокирует героя),
 ## зона клика (Area2D). Открывается кликом или E в радиусе 26 px.
 func _spawn_chest(tile: Vector2i) -> void:
-    var center := Vector2(tile.x * 16.0 + 8.0, tile.y * 16.0 + 8.0)
+    var center := iso_pos(Vector2(tile))   # шаг 36: изометрия
     var node := Node2D.new()
     node.name = "Chest_%d_%d" % [tile.x, tile.y]
     node.position = center
     var spr := Sprite2D.new()
     spr.texture = load(CHEST_CLOSED_TEX)
+    spr.scale = Vector2(CHEST_SCALE, CHEST_SCALE)   # шаг 35: сундук крупнее
+    # шаг 37: основание сундука на ромбе (холст 16x16, оба состояния)
+    spr.position = Vector2(0, _iso_obj_off(CHEST_ISO_H, CHEST_SCALE))
     node.add_child(spr)
-    var body := StaticBody2D.new()
-    body.collision_layer = 1
-    body.collision_mask = 0
-    var body_shape := CollisionShape2D.new()
-    var circle := CircleShape2D.new()
-    circle.radius = 6.0
-    body_shape.shape = circle
-    body.add_child(body_shape)
-    node.add_child(body)
+    _add_shadow(node, 0.8)
+    # Шаг 35: сундук ПРОХОДИМ — StaticBody2D убран: сундуки больше не
+    # закрывают проходы. Открытие по клику/E (Area2D) работает как раньше.
     var area := Area2D.new()
     area.input_pickable = true
     area.collision_layer = 4
@@ -1101,6 +1455,12 @@ func _open_chest(chest: Dictionary) -> void:
     var pos: Vector2 = chest["pos"]
     _spell_poof(pos + Vector2(0, -6), COLOR_GOLD)
     Sfx.play("chest")
+    # шаг 34: в сундуке может лежать одноразовый ключ от запертых комнат
+    # (плюс немного золота на память)
+    if randi() % 100 < CHEST_KEY_CHANCE:
+        Game.add_gold(randi_range(4, 12))
+        _give_key_drop(pos, CHEST_KEY_HINT)
+        return
     # шаг 33: сундук чаще отдаёт то, что подходит герою
     var loot := Loot.chest_loot(_floor_num, Game.hero_id, Game.is_mage())
     if loot.has("item_id"):
@@ -1147,7 +1507,10 @@ func _use_interactive(rec: Dictionary) -> void:
             _spawn_hit_impact(pos + Vector2(0, -6), Color(0.72, 0.55, 0.35))
             _spell_poof(pos + Vector2(0, -8), Color(0.68, 0.5, 0.3))
             Sfx.play("chest", -4.0)
-            if randi() % 100 < 45:
+            # шаг 34: в бочке/ящике может лежать одноразовый ключ
+            if randi() % 100 < PROP_KEY_CHANCE:
+                _give_key_drop(pos, PROP_KEY_HINT)
+            elif randi() % 100 < 45:
                 var amount := randi_range(4, 12)
                 Game.add_gold(amount)
                 Sfx.play("coin")
@@ -1187,6 +1550,312 @@ func _use_interactive(rec: Dictionary) -> void:
             (rec["sprite"] as Node2D).modulate = Color(1.15, 1.1, 0.95)
         _:
             rec["used"] = false
+
+# --------------------------------- запертые двери и ключи (шаг 34)
+
+## Шаг 34: запертые двери этажа — спрайт двери на тайле «D» (стена).
+## Клик по двери (или E рядом) при ключе открывает её: тайл становится
+## полом, спрайт исчезает, ключ тратится. Без ключа — отказ и подсказка.
+func _spawn_doors(level: Dictionary) -> void:
+    var door_tiles: Array = level.get("door_tiles", [])
+    if door_tiles.is_empty():
+        return
+    var door_tex: Texture2D = load(DOOR_TEX_PATH)
+    for t_v in door_tiles:
+        var t: Vector2i = t_v
+        var center := iso_pos(Vector2(t))   # шаг 36: изометрия
+        var node := Node2D.new()
+        node.name = "Door_%d_%d" % [t.x, t.y]
+        node.position = center
+        var spr := Sprite2D.new()
+        spr.texture = door_tex
+        # шаг 37: дверь — накладка на фасады блока 16x24 (прозрачный ромб-верх)
+        spr.position = DOOR_SPRITE_OFF
+        spr.scale = Vector2(DOOR_SCALE, DOOR_SCALE)   # шаг 35: крупнее
+        node.add_child(spr)
+        var area := Area2D.new()
+        area.input_pickable = true
+        area.collision_layer = 4
+        area.collision_mask = 0
+        var area_shape := CollisionShape2D.new()
+        var rect := RectangleShape2D.new()
+        rect.size = Vector2(22, 22)
+        area_shape.shape = rect
+        area.add_child(area_shape)
+        node.add_child(area)
+        _entities.add_child(node)
+        var rec := {"tile": t, "pos": center, "node": node, "sprite": spr,
+            "opened": false}
+        area.input_event.connect(_on_door_input.bind(rec))
+        _doors.append(rec)
+
+func _on_door_input(_viewport: Node, event: InputEvent, _shape_idx: int,
+        rec: Dictionary) -> void:
+    if event is InputEventMouseButton and event.pressed \
+            and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+        _click_dialog_at = Time.get_ticks_msec()   # этот клик — не удар
+        _try_open_door(rec)
+
+## Открыть запертую дверь ключом. Ключ одноразовый: тратится на любую
+## дверь любого этажа (Game.consume_key — инвентарь, переживает этажи
+## и попадает в сейв).
+func _try_open_door(rec: Dictionary) -> void:
+    if _player_dead or player == null:
+        return
+    if bool(rec.get("opened", false)):
+        return
+    if Game.key_count() <= 0:
+        _show_hint(DOOR_LOCKED_HINT, 2.8)
+        Sfx.play("hit", -6.0)
+        # дверь «дрогнула»: дверь не поддаётся (твин гасится при открытии,
+        # чтобы не пережить free узла двери)
+        var spr := rec["sprite"] as Sprite2D
+        if spr != null and is_instance_valid(spr):
+            var tw := create_tween()
+            tw.tween_property(spr, "position:x", 1.5, 0.05)
+            tw.tween_property(spr, "position:x", 0.0, 0.08)
+            rec["shake_tween"] = tw
+        return
+    var old_shake: Tween = rec.get("shake_tween")
+    if old_shake != null and old_shake.is_valid():
+        old_shake.kill()
+    if not Game.consume_key():
+        return
+    rec["opened"] = true
+    _doors.erase(rec)
+    var t: Vector2i = rec["tile"]
+    _set_grid_cell(t, ".")
+    _wall_cells.erase(t)   # шаг 38: клетка двери больше не стена
+    _ghost_cells.erase(t)
+    var open_spr: Node2D = rec.get("sprite")
+    if open_spr != null:
+        _ghost_spr.erase(open_spr)   # шаг 43: состояние лестницы двери долой
+    FoeNav.build(self)   # шаг 39: проход открылся — навигация врагов обновляется
+    if _ground != null:
+        # тайл двери становится полом (коллизия уходит вместе со стеной)
+        _ground.set_cell(t, _tile_source_id, _tile_coord(".", t.x, t.y))
+    var pos: Vector2 = rec["pos"]
+    (rec["node"] as Node2D).queue_free()
+    _spell_poof(pos + Vector2(0, -6), COLOR_GOLD)
+    _spawn_ring(pos + Vector2(0, -6), Color(1.0, 0.84, 0.3, 0.7), 1.6)
+    Sfx.play("chest")
+    _show_hint(DOOR_OPEN_HINT, 2.8)
+
+## Шаг 34: выдача одноразового ключа (бочка/сундук/враг): в сумку,
+## иконкой на экран и подсказкой.
+func _give_key_drop(pos: Vector2, hint: String) -> void:
+    Game.add_key()
+    Sfx.play("coin")
+    _spell_poof(pos + Vector2(0, -6), Color(1.0, 0.84, 0.35))
+    _show_loot_popup(ItemDB.title("key_door"), ItemDB.icon("key_door"), "gold")
+    _show_hint(hint, 3.2)
+
+## ------------------------------------------------ перекрытие обзора (38/43)
+
+## ШАГ 43. Стена/дверь/крупный реквизит гаснут, когда перекрывают сущность:
+## силуэт блока 2:1 покрывает клетки к юго-востоку (GHOST_OFFSETS), и этот
+## набор НЕ зависит от поворота камеры (канвас вращается жёстко — взаимные
+## перекрытия в мировых пикселях инвариантны, замер шага 43). Поэтому герой
+## виден «сквозь стену» при ЛЮБОМ угле орбиты. Дополнительно: при повёрнутой
+## камере (|cos yaw| < GHOST_NEAR_COS) гаснет сектор стен «между камерой и
+## героем» — повёрнутый вид не превращается в «стену перед носом».
+## Механика: «лестница» прозрачности (альтернативные тайлы 1..3) + гистерезис
+## входа/выхода; шагает _advance_ghost_ladder каждый физический кадр.
+## Проверки дёшевы: пересчёт наборов — раз в GHOST_TICK_EVERY кадров (~20 Гц),
+## тик итерирует только реально затухающие/появляющиеся клетки.
+## instant=true — применить немедленно без лестницы (тесты).
+func _update_wall_ghosts(instant := false) -> void:
+    if _ground == null or _wall_cells.is_empty():
+        return
+    if not instant:
+        _ghost_tick = (_ghost_tick + 1) % GHOST_TICK_EVERY
+        if _ghost_tick != 0:
+            return
+    var now := Time.get_ticks_msec() / 1000.0
+    # ---- происхождения: герой + живые враги/союзники РЯДОМ с ним (или в бою)
+    var origins: Array[Vector2i] = []
+    var hero_pos := Vector2.INF
+    if player != null and not _player_dead:
+        hero_pos = player.position
+        origins.append(_tile_at(hero_pos))
+    for foe in _foes:
+        if bool(foe.get("dead", false)):
+            continue
+        var fnode: Node2D = foe["node"]
+        if fnode == null or not is_instance_valid(fnode):
+            continue
+        if hero_pos.is_finite() and not bool(foe.get("aggro", false)) \
+                and fnode.position.distance_to(hero_pos) > GHOST_NEAR_R * 16.0:
+            continue   # дальние враги стены не гасят — только «рядом в бою»
+        origins.append(_tile_at(fnode.position))
+    for ally in _minions:
+        var an: Node2D = ally.get("node")
+        if an != null and is_instance_valid(an):
+            if hero_pos.is_finite() \
+                    and an.position.distance_to(hero_pos) > GHOST_NEAR_R * 16.0:
+                continue
+            origins.append(_tile_at(an.position))
+    # ---- клетки-«перекрытия» сущностей (для стен и крупного реквизита)
+    var covered_tiles := {}
+    var want := {}
+    for cell: Vector2i in origins:
+        for off: Vector2i in GHOST_OFFSETS:
+            covered_tiles[cell + off] = true
+    for cell: Vector2i in origins:
+        for off: Vector2i in GHOST_OFFSETS:
+            var w: Vector2i = cell + off
+            if _wall_cells.has(w):
+                want[w] = true
+    var hero_covered := false
+    if hero_pos.is_finite():
+        var hcell := _tile_at(hero_pos)
+        for off: Vector2i in GHOST_OFFSETS:
+            if _wall_cells.has(hcell + off):
+                hero_covered = true
+                break
+    # ---- 2) сектор «между камерой и героем» при повёрнутой камере
+    if hero_pos.is_finite() and _cam_side_open():
+        var near_dir := Vector2(0, 1).rotated(-_cam_yaw)
+        var perp := Vector2(-near_dir.y, near_dir.x)
+        var hcell := _tile_at(hero_pos)
+        for dy in range(-GHOST_NEAR_R, GHOST_NEAR_R + 1):
+            for dx in range(-GHOST_NEAR_R, GHOST_NEAR_R + 1):
+                var wc := hcell + Vector2i(dx, dy)
+                if not _wall_cells.has(wc):
+                    continue
+                var o := iso_pos(Vector2(wc)) - hero_pos
+                if o.dot(near_dir) >= 8.0 \
+                        and absf(o.dot(perp)) <= GHOST_NEAR_PERP * 16.0:
+                    want[wc] = true
+    # ---- применяем «хотим» к стенам (гистерезис + лестница); изменённая
+    # ступень применяется в тайлмап сразу (и в instant-режиме тестов тоже)
+    for w: Vector2i in want.keys():
+        var st: Dictionary = _ghost_state_for(_ghost_cells, w)
+        var r0: int = int(st["rung"])
+        _ghost_apply_want(st, true, now, instant)
+        if int(st["rung"]) != r0:
+            _apply_wall_rung(w, int(st["rung"]))
+    for w: Vector2i in _ghost_cells.keys():
+        if not want.has(w):
+            var st2: Dictionary = _ghost_cells[w]
+            var r0b: int = int(st2["rung"])
+            _ghost_apply_want(st2, false, now, instant)
+            if int(st2["rung"]) != r0b:
+                _apply_wall_rung(w, int(st2["rung"]))
+            if int(st2["rung"]) == 0:
+                _ghost_cells.erase(w)   # восстановлено полностью — чистим
+    # ---- двери гаснут вместе со стеной своей клетки; крупный реквизит —
+    # если стоит на клетке-«перекрытии» какой-либо сущности
+    for rec in _doors:
+        var spr := rec.get("sprite") as Sprite2D
+        if spr == null or not is_instance_valid(spr):
+            continue
+        var t: Vector2i = rec["tile"]
+        _ghost_spr_want(spr, want.has(t), now, instant)
+    for rec in _ghost_props:
+        var pspr: Node2D = rec.get("spr")
+        if pspr == null or not is_instance_valid(pspr):
+            continue
+        var ptile: Vector2i = rec["tile"]
+        _ghost_spr_want(pspr, covered_tiles.has(ptile), now, instant)
+    # ---- тёмный ореол героя: включается, когда героя перекрывает стена
+    _hero_occluded = hero_covered
+
+func _ghost_state_for(store: Dictionary, key) -> Dictionary:
+    var st: Dictionary = store.get(key, {})
+    if st.is_empty():
+        st = {"want": false, "since": 0.0, "rung": 0, "next": 0.0}
+        store[key] = st
+    return st
+
+## Гистерезис: вход — после GHOST_ENTER_HOLD «хотим»; выход — после
+## GHOST_EXIT_HOLD «не хотим». instant — сразу на верхнюю/нижнюю ступень.
+func _ghost_apply_want(st: Dictionary, want: bool, now: float,
+        instant: bool) -> void:
+    var top: int = GHOST_RUNG_ALPHA.size() - 1
+    if want != bool(st["want"]):
+        st["want"] = want
+        st["since"] = now
+    if instant:
+        st["rung"] = top if want else 0
+        st["next"] = now
+        return
+    if want:
+        if now - float(st["since"]) >= GHOST_ENTER_HOLD \
+                and int(st["rung"]) < top and now >= float(st["next"]):
+            st["rung"] = int(st["rung"]) + 1
+            st["next"] = now + GHOST_RUNG_DOWN
+    else:
+        if now - float(st["since"]) >= GHOST_EXIT_HOLD \
+                and int(st["rung"]) > 0 and now >= float(st["next"]):
+            st["rung"] = int(st["rung"]) - 1
+            st["next"] = now + GHOST_RUNG_UP
+
+## Спрайт (дверь/реквизит): та же логика, применение — модуляцией спрайта.
+func _ghost_spr_want(spr: Node2D, want: bool, now: float,
+        instant: bool) -> void:
+    var st := _ghost_state_for(_ghost_spr, spr)
+    _ghost_apply_want(st, want, now, instant)
+    _apply_spr_rung(spr, int(st["rung"]))
+
+## Каждый физический кадр: ступени лестницы шагают по времени (клетки/спрайты
+## в состоянии анимации), ореол героя плавно нарастает/гаснет.
+func _advance_ghost_ladder(_delta: float) -> void:
+    var now := Time.get_ticks_msec() / 1000.0
+    var keys := _ghost_cells.keys()
+    for key in keys:
+        var st: Dictionary = _ghost_cells[key]
+        _ghost_apply_want(st, bool(st["want"]), now, false)
+        if int(st["rung"]) != _wall_rung_shown.get(key, 0):
+            _apply_wall_rung(key, int(st["rung"]))
+        if not bool(st["want"]) and int(st["rung"]) == 0:
+            _ghost_cells.erase(key)   # полностью восстановлено — чистим словарь
+    for spr in _ghost_spr.keys():
+        if not is_instance_valid(spr):
+            _ghost_spr.erase(spr)   # дверь/проп освобождён — убрать состояние
+            continue
+        var st2: Dictionary = _ghost_spr[spr]
+        _ghost_apply_want(st2, bool(st2["want"]), now, false)
+        _apply_spr_rung(spr as Node2D, int(st2["rung"]))
+
+## Шаг 44: верхняя ступень — CUTAWAY-координаты атласа (срез стены с
+## сохранённой нижней кромкой), промежуточные — альфа-альтернативы.
+func _apply_wall_rung(cell: Vector2i, rung: int) -> void:
+    var coords: Vector2i = _wall_cells.get(cell, Vector2i(-1, -1))
+    if coords.x < 0 or _ground == null:
+        return
+    var top := GHOST_RUNG_ALPHA.size() - 1
+    if rung == top and _wall_cut_off > 0:
+        _ground.set_cell(cell, _wall_source_id,
+            Vector2i(coords.x, coords.y + _wall_cut_off), 0)
+    else:
+        _ground.set_cell(cell, _wall_source_id, coords, rung)
+    _wall_rung_shown[cell] = rung
+    if rung == 0:
+        _wall_rung_shown.erase(cell)
+
+func _apply_spr_rung(spr: Node2D, rung: int) -> void:
+    spr.modulate.a = GHOST_RUNG_ALPHA[rung]
+
+## Камера «сбоку/сзади» (yaw дальше 60° от вида по умолчанию)?
+## cos(yaw) < 0.5: вид 0° закрыт; 60°..300° открыт (90/180/270 и между).
+func _cam_side_open() -> bool:
+    return cos(_cam_yaw) < GHOST_NEAR_COS
+
+## Немедленное включение/выключение призрака клетки (совместимость с тестами).
+func _set_wall_ghost(cell: Vector2i, on: bool) -> void:
+    if not _wall_cells.has(cell) or _ground == null:
+        return
+    var rung := 0
+    if on:
+        rung = GHOST_RUNG_ALPHA.size() - 1
+        var st := _ghost_state_for(_ghost_cells, cell)
+        st["want"] = true
+        st["rung"] = rung
+        st["next"] = Time.get_ticks_msec() / 1000.0
+    else:
+        _ghost_cells.erase(cell)   # состояние сброшено — стена непрозрачна
+    _apply_wall_rung(cell, rung)   # шаг 44: верхняя ступень — cutaway
 
 # ----------------------------------- щупальца из стен (шаг 24, п.7)
 
@@ -1330,7 +1999,7 @@ func _build_player(spawn_tile: Vector2i) -> void:
     player.motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
     player.collision_layer = 2
     player.collision_mask = 1
-    player.position = Vector2(spawn_tile) * 16.0 + Vector2(8, 8)
+    player.position = _feet_pos(Vector2(spawn_tile))   # шаг 36: изометрия
     _entities.add_child(player)
     var shape := CollisionShape2D.new()
     var circle := CircleShape2D.new()
@@ -1339,27 +2008,62 @@ func _build_player(spawn_tile: Vector2i) -> void:
     shape.position = Vector2(0, 3)
     player.add_child(shape)
     _add_shadow(player, 0.9)
-    _player_sprite = AnimatedSprite2D.new()
-    _player_sprite.sprite_frames = _make_frames(_hero_sheet_tex)
-    _player_sprite.position = Vector2(0, -CHAR_H / 2.0 + 3.0)
-    _player_sprite.play("idle_down")
+    # шаг 40: объёмная кукла героя (лист-образ задаёт стиль 3D-модели)
+    _player_sprite = CharDoll.make_visual(self, String(Game.HEROES.get(
+        Game.hero_id, Game.HEROES[Game.DEFAULT_HERO])["sheet"]),
+        CHAR_W, CHAR_H, 1.30)   # шаг 44: герой +10% — силуэт и оружие читаемее
+    if _player_sprite == null:
+        # мест в диораме нет — прежний плоский спрайт (страховка ёмкости)
+        var legacy := AnimatedSprite2D.new()
+        legacy.sprite_frames = _make_frames(_hero_sheet_tex)
+        legacy.position = Vector2(0, -CHAR_H / 2.0 + 3.0)
+        legacy.play("idle_down")
+        _player_sprite = legacy
     player.add_child(_player_sprite)
-    # мягкий свет вокруг героя (шаг 15): тьма этажа + факелы + герой
+    # шаг 41: кукла героя СМОТРИТ ЗА КУРСОРОМ (360°, плавно, WASD не
+    # перебивает) и показывает ЭКИПИРОВАННОЕ оружие в руке
+    if _player_sprite is CharDoll:
+        (_player_sprite as CharDoll).set_aiming(true)
+        (_player_sprite as CharDoll).equip_weapon(Game.strike_weapon_class())
+    # мягкий свет вокруг героя (шаг 15): тьма этажа + факелы + герой;
+    # шаг 43: свет нейтрально-холодный, без жёлтого налёта (чуть компактнее)
     var light := Sprite2D.new()
     light.texture = _glow_tex
     light.material = _glow_mat
-    light.scale = Vector2(4.6, 4.6)
+    light.scale = Vector2(4.4, 4.4)
     light.modulate = PLAYER_LIGHT_COLOR
     light.position = Vector2(0, -8)
     player.add_child(light)
+    # шаг 40: свет ЛЕЖИТ ЗА куклой героя (как за лестницами шага 39) —
+    # аддитивное пятно больше не смывает шейдинг и тень 3D-модели
+    if _player_sprite != null:
+        var sprite_idx: int = _player_sprite.get_index()
+        if light.get_index() > sprite_idx:
+            player.move_child(light, sprite_idx)
+    # ШАГ 44: тёмный ореол удалён — стены срезаются (cutaway), герой и так
+    # виден целиком; подложка давала коричневые пятна вокруг модели.
     _camera = Camera2D.new()
-    _camera.limit_left = 0
-    _camera.limit_top = 0
-    _camera.limit_right = DungeonBestiary.MAP_W * 16
-    _camera.limit_bottom = DungeonBestiary.MAP_H * 16
-    _camera.position_smoothing_enabled = true
-    _camera.position_smoothing_speed = 6.0
-    player.add_child(_camera)
+    # шаг 36: лимиты камеры — по ромбу карты (крайние клетки сетки);
+    # шаг 38: map_to_local даёт координаты слоя — умножаем на ISO_TEX_SCALE
+    var map_tl := _ground.map_to_local(Vector2i(0, 0)) * ISO_TEX_SCALE
+    var map_tr := _ground.map_to_local(
+        Vector2i(DungeonBestiary.MAP_W - 1, 0)) * ISO_TEX_SCALE
+    var map_bl := _ground.map_to_local(
+        Vector2i(0, DungeonBestiary.MAP_H - 1)) * ISO_TEX_SCALE
+    var map_br := _ground.map_to_local(Vector2i(DungeonBestiary.MAP_W - 1,
+        DungeonBestiary.MAP_H - 1)) * ISO_TEX_SCALE
+    _camera.limit_left = int(map_bl.x - 8.0)
+    _camera.limit_right = int(map_tr.x + 8.0)
+    _camera.limit_top = int(map_tl.y - float(ISO_WALL_H) - 14.0)
+    _camera.limit_bottom = int(map_br.y + 30.0)
+    # ШАГ 41: камера живёт ПОВЕРХ вращаемого мира (_walk_view), а не в нём:
+    # Camera2D в 4.x игнорирует rotation, поэтому «поворот камеры» — это
+    # поворот КААНВАСА мира вокруг героя (_update_camera_orbit), а камера
+    # остаётся некрученой и следует за героем плавно (свой анкер).
+    _camera.position_smoothing_enabled = false
+    _cam_anchor = player.position
+    _camera.position = _cam_anchor
+    _walk_view.add_child(_camera)
     _camera.make_current()
     _update_camera_zoom()
     _facing = "down"
@@ -1376,6 +2080,13 @@ func _physics_process(delta: float) -> void:
         var joy_vec := _joystick_output()
         if joy_vec.length() > 0.15:
             dir = (dir + joy_vec).limit_length(1.0)
+        # ШАГ 42: движение ОТНОСИТЕЛЬНО ВЗГЛЯДА (схема изометрических
+        # action/RPG): W — бег туда, куда смотрит герой (на курсор),
+        # S — назад относительно взгляда, A/D — шаг вбок относительно
+        # взгляда. Курсор пересчитывается в мир с учётом камеры, поэтому
+        # схема одинакова при любом угле орбиты. Векторы непрерывные на
+        # 360°, комбинированное направление без разгона по диагонали.
+        dir = _look_dir_to_world(dir)
         moving = dir.length() > 0.05
         # шаг 18: щит воина замедляет шаг; шаг 20: Shift — бег
         # (бег не отменяет штраф щита: под щитом бегать нельзя)
@@ -1435,11 +2146,43 @@ func _physics_process(delta: float) -> void:
     _update_gas(delta)
     _update_titan(delta)
     _update_walk_anim(delta, moving, dir)
+    _update_camera_orbit(delta)   # шаг 41: орбита камеры зажатым колесиком
+    _update_aim()                 # шаг 41: кукла смотрит за курсором
+    _update_pending_strike(delta)  # шаг 41: урон — в активной фазе замаха
     _update_foes(delta)
     _update_wall_tentacles(delta)
+    _update_wall_ghosts()   # шаг 43: набор перекрывающих стен — тик ~20 Гц
+    _advance_ghost_ladder(delta)   # шаг 43: ступени прозрачности — каждый кадр
     _update_boss_trigger()
     # шаг 31: демоны/армия ходят с героем и дерутся с врагами
     Minions.update_allies(self, delta)
+
+## Шаг 41: кукла героя каждый кадр поворачивается за курсором мыши
+## (плавно, по кратчайшей дуге, без дёрганья у центра — мёртвая зона в
+## CharDoll.face_to). Легаси-спрайт использует прежний фасинг WASD.
+## В headless-тестах мыши нет — куклу не разворачивает «нулевой» курсор.
+## При открытом диалоге/сумке прицел не дёргается за курсором над UI.
+func _update_aim() -> void:
+    if _player_dead or _player_sprite == null or player == null:
+        return
+    if not (_player_sprite is CharDoll):
+        return
+    if _dialogue.visible or _inventory_ui.visible:
+        return
+    if Game.under_test(self) and not _aim_override.is_finite():
+        return
+    var m := _aim_override if _aim_override.is_finite() else _mouse_world()
+    if m.is_finite():
+        (_player_sprite as CharDoll).face_to(m)
+
+## Шаг 41: смена экипировки — оружие в руке куклы обновляется сразу
+## (урон/уровень/свойства предмета не меняются — только визуал).
+func _on_equipped_changed(_weapon_id: String) -> void:
+    _refresh_hero_weapon()
+
+func _refresh_hero_weapon() -> void:
+    if _player_sprite is CharDoll:
+        (_player_sprite as CharDoll).equip_weapon(Game.strike_weapon_class())
 
 func _joystick_output() -> Vector2:
     if _joystick == null or not "output" in _joystick:
@@ -1515,6 +2258,10 @@ func _point_on_interactive(pos: Vector2) -> bool:
             continue
         var rpos: Vector2 = rec["pos"]
         if absf(pos.x - rpos.x) <= 10.0 and absf(pos.y - rpos.y) <= 10.0:
+            return true
+    for door in _doors:
+        var dpos: Vector2 = door["pos"]
+        if absf(pos.x - dpos.x) <= 10.0 and absf(pos.y - dpos.y) <= 10.0:
             return true
     return false
 
@@ -1594,6 +2341,13 @@ func _use_nearest_stairs() -> void:
             best = d
             method = "_open_chest"
             chest = c
+    var door_rec: Dictionary = {}
+    for d_rec in _doors:
+        var d2: float = player.position.distance_to(d_rec["pos"])
+        if d2 < best:
+            best = d2
+            method = "_try_open_door"
+            door_rec = d_rec
     var prop: Dictionary = {}
     for rec in _interactives:
         if bool(rec.get("used", false)):
@@ -1607,6 +2361,8 @@ func _use_nearest_stairs() -> void:
         return
     if method == "_open_chest":
         _open_chest(chest)
+    elif method == "_try_open_door":
+        _try_open_door(door_rec)
     elif method == "_use_interactive":
         _use_interactive(prop)
     else:
@@ -1626,7 +2382,12 @@ func _cast_spell() -> void:
         return
     _spell_cd = float(info["cooldown"])
     Sfx.play("bolt")
-    var dir := _facing_vector()
+    # ШАГ 41: магия летит ЗА КУРСОРОМ (360°) из кисти с экипированным
+    # оружием; кукла играет собственную анимацию КАСТА (руки вверх) —
+    # не обычный удар мечом
+    var dir := _aim_vector()
+    if _player_sprite is CharDoll:
+        (_player_sprite as CharDoll).cast()
     var count := maxi(1, int(info.get("count", 1)))
     var spread := deg_to_rad(float(info.get("spread_deg", 0.0)))
     if count == 1:
@@ -1656,8 +2417,10 @@ func _bolt_target_at(pos: Vector2) -> Dictionary:
     return _foe_at_point(pos)
 
 ## Шаг 28 (мост для StrikeFx.update_bolts): урон снаряда по врагу.
-func _bolt_hit(target: Dictionary, damage: int) -> void:
-    _hit_foe(target, damage)
+## Шаг 42: снаряд несёт СВОЙ импульс (направление — полёт), лёгкий.
+func _bolt_hit(target: Dictionary, damage: int,
+        bolt_dir: Vector2 = Vector2.INF) -> void:
+    _hit_foe(target, damage, true, bolt_dir, KB_BOLT / KB_STRIKE)
 
 ## Живой враг в точке (прямоугольник тела с учётом масштаба босса).
 func _foe_at_point(pos: Vector2) -> Dictionary:
@@ -1666,7 +2429,7 @@ func _foe_at_point(pos: Vector2) -> Dictionary:
 func _update_foes(delta: float) -> void:
     FoeAi.update_foes(self, delta)   # шаг 28
 
-func _foe_anim(spr: AnimatedSprite2D, to: Vector2) -> void:
+func _foe_anim(spr, to: Vector2) -> void:
     FoeAi.foe_anim(spr, to)   # шаг 28
 
 func _move_foe(node: Node2D, dirv: Vector2, speed: float, delta: float) -> void:
@@ -1746,6 +2509,8 @@ func _barrier_blocks_cast() -> bool:
     return false
 
 ## Вихрь клинка воина: урон оружием всем живым врагам вокруг героя.
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — круговой AoE вокруг героя, стены не
+## блокируют (замысел способности: ударная волна вокруг; см. Combat).
 func _do_whirl(info: Dictionary) -> void:
     var dmg := Game.strike_damage()
     var radius := float(info["radius"])
@@ -1766,7 +2531,10 @@ func _do_whirl(info: Dictionary) -> void:
         var node: Node2D = foe["node"]
         if node.position.distance_to(player.position) > radius:
             continue
-        _hit_foe(foe, dmg)
+        # шаг 42: вихрь расшвыивает врагов от героя (умеренно)
+        _hit_foe(foe, dmg, true,
+            (node.position - player.position).normalized(),
+            KB_WHIRL / KB_STRIKE)
         hits += 1
     if hits == 0:
         _show_hint("Вихрь рассёк воздух", 1.2)
@@ -1819,6 +2587,7 @@ func _throw_dust(info: Dictionary) -> void:
     _show_hint(DUST_HINT if hits > 0 else "Пыль осела — рядом никого", 1.6)
 
 ## Гнилой газ бомжа: облако там, где герой его выпустил. Все враги в
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — AoE-облако, стены не блокируют.
 ## радиусе (48 px = 3 клетки) получают tick_damage: первый тик сразу,
 ## всего ticks тиков раз в tick_interval секунд. Задано автором шага 18.
 func _cast_gas(info: Dictionary) -> void:
@@ -2152,6 +2921,8 @@ func _do_madness(info: Dictionary) -> void:
 
 ## Выплеск магии: вся мана — в волну, бьющую всех врагов этажа
 ## (20 урона × уровень героя; урон линейный — не растёт с hero_level_mult).
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — волна прокатывается по всему этажу,
+## стены не блокируют (замысел способности; см. Combat).
 func _do_mana_burst(info: Dictionary) -> void:
     var spent := Game.mana
     Game.spend_mana(Game.mana)
@@ -2168,7 +2939,10 @@ func _do_mana_burst(info: Dictionary) -> void:
         var node: Node2D = foe["node"]
         _spell_poof(node.position + Vector2(0, -14), color)
         _spawn_hit_impact(node.position + Vector2(0, -14), color)
-        _hit_foe(foe, damage)
+        # шаг 42: взрыв маны расшвыивает от эпицентра (героя)
+        _hit_foe(foe, damage, true,
+            (node.position - player.position).normalized(),
+            KB_BURST / KB_STRIKE)
         hits += 1
     _show_hint("Выплеск магии: -%d маны, волна на %d урона (%d цели)"
         % [spent, damage, hits], 2.4)
@@ -2186,6 +2960,8 @@ func _do_second_wind() -> void:
 ## Смертельный прыжок варвара: цель — ближайший живой враг в leap_range.
 ## Не-босс умирает с одного удара; боссу (и в мире — демону) 200 урона
 ## плюс урон актуального удара. Полёт — дугой, приземление — с тряской.
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — наскок-прыжок перелетает препятствия
+## (рывок-класс способностей; стены не блокируют, см. Combat).
 func _try_death_leap(info: Dictionary) -> bool:
     var target: Dictionary = {}
     var best := float(info["leap_range"])
@@ -2201,8 +2977,14 @@ func _try_death_leap(info: Dictionary) -> bool:
         return false
     var boss := bool(target.get("boss", false))
     target["thrown"] = true   # цель не двигается под прыжком
+    # шаг 42: точка приземления — рядом с врагом, но ВАЛИДНАЯ (тело целиком
+    # на полу): раньше герой мог сесть в стену, если враг стоял у кромки
+    var land := FoeNav.free_spot_near(self,
+        (target["node"] as Node2D).position + Vector2(0, 6))
+    if not land.is_finite():
+        land = (target["node"] as Node2D).position
     _leap_flight = {"foe": target, "t": 0.0, "from": player.position,
-        "to": (target["node"] as Node2D).position + Vector2(0, 6),
+        "to": land,
         "boss": boss, "boss_damage": int(info["boss_damage"])}
     Sfx.play("leap")
     return true
@@ -2289,16 +3071,21 @@ func _update_werewolf_visual() -> void:
     _werewolf_visual = Game.werewolf_active
     if Game.werewolf_active:
         _hero_sheet_tex = load("res://assets/sprites/chars/werewolf.png")
-        _player_sprite.sprite_frames = _make_frames(_hero_sheet_tex)
+        if _player_sprite is CharDoll:
+            (_player_sprite as CharDoll).restyle(
+                "res://assets/sprites/chars/werewolf.png")
         _player_sprite.scale = Vector2(WEREWOLF_SCALE, WEREWOLF_SCALE)
     else:
         _hero_sheet_tex = load(String(Game.HEROES.get(Game.hero_id,
             Game.HEROES[Game.DEFAULT_HERO])["sheet"]))
-        _player_sprite.sprite_frames = _make_frames(_hero_sheet_tex)
+        if _player_sprite is CharDoll:
+            (_player_sprite as CharDoll).restyle(String(_hero_sheet_tex
+                .resource_path))
         _player_sprite.scale = Vector2.ONE
 
 ## Когти оборотня (Q в форме): серия из 5 ударов вперёд — все враги
 ## в конусе перед мордой получают урон когтей за каждый удар серии.
+## Шаг 39: когти не проходят сквозь стены (обычная ближняя атака).
 func _do_claws(info: Dictionary) -> void:
     var hits := maxi(1, int(info.get("hits", 5)))
     var per_hit := Game.werewolf_claw_damage()
@@ -2315,6 +3102,8 @@ func _do_claws(info: Dictionary) -> void:
             continue
         if dist > 1.0 and dir.dot(to.normalized()) < 0.1:
             continue
+        if not Combat.line_clear(self, player.position, node.position):
+            continue   # стена — когти её не пробивают
         targets.append(foe)
     for i in range(hits):
         var tw := create_tween()
@@ -2328,7 +3117,8 @@ func _do_claws(info: Dictionary) -> void:
         _show_hint("Когти рассекли воздух", 1.2)
         return
     for foe in targets:
-        _hit_foe(foe, per_hit * hits)
+        # шаг 42: когти отбрасывают в направлении рывка оборотня
+        _hit_foe(foe, per_hit * hits, true, dir, KB_CLAW / KB_STRIKE)
     _show_hint("Когти оборотня: %d ударов по %d %s" % [hits, targets.size(),
         "врагу" if targets.size() == 1 else "врагам"], 1.8)
 
@@ -2377,8 +3167,13 @@ func _werewolf_pounce(_move_dir: Vector2, info: Dictionary) -> bool:
         return false
     var boss := bool(target.get("boss", false))
     target["thrown"] = true
+    # шаг 42: приземление набросившегося — тоже на валидную точку пола
+    var land := FoeNav.free_spot_near(self,
+        (target["node"] as Node2D).position + Vector2(0, 6))
+    if not land.is_finite():
+        land = (target["node"] as Node2D).position
     _leap_flight = {"foe": target, "t": 0.0, "from": player.position,
-        "to": (target["node"] as Node2D).position + Vector2(0, 6),
+        "to": land,
         "boss": boss, "boss_damage": Game.strike_damage(),
         "boss_damage_mult": float(info.get("boss_damage_mult", 1.5)),
         "eat": true}
@@ -2386,6 +3181,8 @@ func _werewolf_pounce(_move_dir: Vector2, info: Dictionary) -> bool:
     return true
 
 ## Град мечей рыцаря: swords клинков падают в радиусе вокруг героя,
+## Шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — клинки падают СВЕРХУ в круг вокруг
+## героя, стены не блокируют падение (бомбардировка по площади).
 ## каждое попадание наносит урон актуального удара (Game.strike_damage).
 ## Шаг 32: клинков больше с уровнем героя (swords_per_level × (ур.-1)).
 func _do_sword_rain(info: Dictionary) -> void:
@@ -2437,7 +3234,10 @@ func _update_sword_rain(delta: float) -> void:
                     continue
                 var fnode: Node2D = foe["node"]
                 if fnode.position.distance_to(target) <= float(rec["hit_radius"]):
-                    _hit_foe(foe, int(rec["damage"]))
+                    # шаг 42: клинок падает сверху — расшвыивает от героя
+                    _hit_foe(foe, int(rec["damage"]), true,
+                        (fnode.position - player.position).normalized(),
+                        KB_RAIN / KB_STRIKE)
             node.queue_free()
             _sword_rain.remove_at(i)
 
@@ -2562,8 +3362,9 @@ func _on_boss_defeated(boss: Dictionary) -> void:
         key_popup.tween_callback(func() -> void:
             _show_loot_popup(ItemDB.title(key_id), ItemDB.icon(key_id), "gold")
             _show_hint(String(KEY_HINT) % ItemDB.title(key_id), 6.0))
-    var tx := clampi(int(floor(node.position.x / 16.0)), 1, DungeonBestiary.MAP_W - 2)
-    var ty := clampi(int(floor(node.position.y / 16.0)), 1, DungeonBestiary.MAP_H - 2)
+    var bt := _tile_at(node.position)   # шаг 36: изометрия
+    var tx := clampi(bt.x, 1, DungeonBestiary.MAP_W - 2)
+    var ty := clampi(bt.y, 1, DungeonBestiary.MAP_H - 2)
     _place_exit(Vector2i(tx, ty))
     var dmeta := DungeonBestiary.dungeon_meta(_dungeon_id)
     _show_hint(String(dmeta.get("boss_defeated_hint", "")), 6.0)
@@ -2599,37 +3400,95 @@ func _strike() -> void:
     _strike_cd = STRIKE_COOLDOWN
     if Game.guard_active:
         _strike_cd *= float(Game.ability_info("special").get("strike_cd_mult", 2.0))
-    var dir := _facing_vector()
-    var target := _living_foe_in_front(dir)
+    # ШАГ 41: направление удара — ЗА КУРСОРОМ (360°), а не по фасингу WASD;
+    # замах куклы начинается сразу, а урон настигает цель в АКТИВНОЙ
+    # фазе анимации замаха (_update_pending_strike) — как выглядит, так и бьёт
+    var dir := _aim_vector()
     var weapon_color := Game.strike_swing_color()
-    # шаг 19: оружие видно в замахе, свист — в ушах
     _spawn_weapon_swing(dir, weapon_color)
     Sfx.play("swing")
-    if target.is_empty():
-        _spawn_swing(player.position + dir * 14.0 + Vector2(0, -12), weapon_color)
-        return
+    if _player_sprite is CharDoll:
+        (_player_sprite as CharDoll).attack()
     # шаг 27: серия ударов — третий подряд быстрый удар усилен (x1.5).
-    # Случайность боёвки в тестах выключена (Game.combat_variance),
-    # поэтому точные проверки урона существующих шагов не меняются.
     var combo_next := _combo_idx + 1 if _combo_left > 0.0 else 1
     var combo_hit := Game.combat_variance and combo_next >= Combat.COMBO_INDEX
     _combo_idx = 0 if combo_hit else combo_next
     _combo_left = Combat.COMBO_WINDOW
+    _pending_strike = {"dir": dir, "left": CharDoll.ATTACK_ACTIVE_AT,
+        "color": weapon_color, "combo": combo_hit}
+    if _player_sprite is CharDoll:
+        # скорость анимации = темпу атак (кулдаун удара)
+        var doll := _player_sprite as CharDoll
+        doll.set_attack_rate(_strike_cd)
+
+## ШАГ 41 (попадания по хитбоксам): урон в активной фазе замаха.
+## Хитбокс — ФРОНТАЛЬНЫЙ СЕКТОР к курсору: до STRIKE_RANGE, в конусе
+## ±55° (кос. 0.574); за спину не бьём, всех целей сектора поражаем
+## (преждевременного «отключения» нет — один замах = один залп по сектору),
+## стена между героем и целью глушит урон именно для этой цели
+## (проверка стен из шага 39 сохранена). Одна цель получает урон
+## ОДИН раз за замах.
+const STRIKE_CONE_DOT := 0.574
+
+func _update_pending_strike(delta: float) -> void:
+    if _pending_strike.is_empty():
+        return
+    var strike: Dictionary = _pending_strike
+    strike["left"] = float(strike["left"]) - delta
+    _pending_strike = strike
+    if float(strike["left"]) > 0.0:
+        return
+    _pending_strike = {}
+    if player == null or _player_dead:
+        return
+    var dir: Vector2 = strike["dir"]
+    if not dir.is_finite() or dir == Vector2.ZERO:
+        return
+    var color: Color = strike["color"]
+    var combo_hit: bool = strike["combo"]
     var damage := Game.strike_damage()
     if combo_hit:
         damage = maxi(1, int(round(float(damage) * Combat.COMBO_MULT)))
-    var foe_node: Node2D = target["node"]
-    _spawn_swing((player.position + foe_node.position) * 0.5 + Vector2(0, -12),
-        weapon_color)
-    # усиленный удар — золотая дуга и более низкий звук
-    _spawn_slash_arc(foe_node.position + Vector2(0, -12),
-        Combat.COMBO_COLOR if combo_hit else weapon_color,
-        1.5 if combo_hit else 1.0)
-    if combo_hit:
-        Sfx.play("swing", 2.0, 0.0, 0.82)
-    _hit_foe(target, damage)
-    if Game.strike_is_magic_surge():
-        _spell_poof(foe_node.position + Vector2(0, -16), weapon_color)
+    var hit_any := false
+    var wall_feedback: Vector2 = Vector2.INF
+    for foe in _foes:
+        if bool(foe.get("dead", false)) or bool(foe.get("thrown", false)):
+            continue
+        var fnode: Node2D = foe["node"]
+        var to := fnode.position - player.position
+        var dist := to.length()
+        # хитбокс: дистанция + сектор направления к курсору
+        if dist > STRIKE_RANGE + 6.0:
+            continue
+        if dist > 1.0 and to.normalized().dot(dir) < STRIKE_CONE_DOT:
+            continue
+        # шаг 39 (сохранено): стена между героем и целью — урона нет
+        if not Combat.line_clear(self, player.position, fnode.position):
+            if not wall_feedback.is_finite():
+                wall_feedback = Combat.wall_point(self, player.position,
+                    fnode.position)
+            continue
+        hit_any = true
+        _spawn_swing((player.position + fnode.position) * 0.5 + Vector2(0, -12),
+            color)
+        _spawn_slash_arc(fnode.position + Vector2(0, -12),
+            Combat.COMBO_COLOR if combo_hit else color,
+            1.5 if combo_hit else 1.0)
+        if combo_hit:
+            Sfx.play("swing", 2.0, 0.0, 0.82)
+        # шаг 42: отбрасывание по направлению удара; усиленный (третий)
+        # удар серии толкает заметно тяжелее — вес оружия в импульсе
+        _hit_foe(foe, damage, true, to.normalized(),
+            KB_HEAVY_MULT if combo_hit else 1.0)
+        if Game.strike_is_magic_surge():
+            _spell_poof(fnode.position + Vector2(0, -16), color)
+    if not hit_any:
+        # никто в секторе/всё за стенами: взмах гаснет в воздухе либо в камень
+        if wall_feedback.is_finite():
+            _spawn_swing(wall_feedback + Vector2(0, -12), color)
+            Sfx.play("swing", -6.0, 0.03, 0.7)   # глухой стук о камень
+        else:
+            _spawn_swing(player.position + dir * 14.0 + Vector2(0, -12), color)
 
 ## F-атака оружием (шаг 32): тёмное оружие колдунов стреляет за ману,
 ## маг — пускает луч своего оружия. Кулдаун — свой (_f_cd).
@@ -2644,7 +3503,12 @@ func _cast_f_attack(info: Dictionary) -> void:
         return
     Game.spend_mana(cost)
     _f_cd = maxf(0.1, float(info.get("cooldown", 0.5)))
-    var dir := _facing_vector()
+    # ШАГ 41: F-атака оружием летит ЗА КУРСОРОМ; кукла играет анимацию
+    # ВЫСТРЕЛА (выброс оружия вперёд) — не обычный замах мечом
+    var dir := _aim_vector()
+    if _player_sprite is CharDoll:
+        (_player_sprite as CharDoll).set_attack_rate(_f_cd)
+        (_player_sprite as CharDoll).shoot()
     var hit := DarkCast.fire_attack(self, dir, info)
     var title := String(info.get("title", "Атака"))
     if String(info.get("kind", "bolt")) != "bolt":
@@ -2696,7 +3560,8 @@ func _update_sword_orbit(delta: float) -> void:
         sword.position = player.position \
             + Vector2(cos(ang), sin(ang) * 0.8) * radius + Vector2(0, -12)
         sword.rotation += delta * 9.0
-        # касание: у каждого врага свой короткий интервал между ударами
+        # касание: у каждого врага свой короткий интервал между ударам
+        # шаг 39: меч не рубит сквозь стены — только видимых врагов
         var hcd: Dictionary = rec["hit_cd"]
         for foe in _foes:
             if bool(foe.get("dead", false)) or bool(foe.get("thrown", false)):
@@ -2708,6 +3573,8 @@ func _update_sword_orbit(delta: float) -> void:
             var next_hit := int(hcd.get(fnode, 0))
             if now < next_hit:
                 continue
+            if not Combat.line_clear(self, player.position, fnode.position):
+                continue   # стена между героем и врагом — клинок её не пробивает
             hcd[fnode] = now + int(round(float(rec["hit_interval"]) * 1000.0))
             _hit_foe(foe, int(rec["damage"]))
     if _orbit_left <= 0.0:
@@ -2722,19 +3589,20 @@ func _living_foe_in_front(dir: Vector2) -> Dictionary:
 
 # ------------------------------- приёмы героев с шага 30 на пробеле
 
-## Проверка точки для телепорта мага: тайл под ногами и «корпус» должны
-## быть свободны (в стены переноситься нельзя).
+## Проверка точки для телепорта мага: тайл под ногами должен быть полом
+## (в стены переноситься нельзя). Шаг 36: в изометрии точка ног сама
+## попадает в свой ромб — проверка «корпуса» выше не нужна.
 func _blink_blocked_at(pos: Vector2) -> bool:
-    return _tile_is_solid(pos) or _tile_is_solid(pos + Vector2(0, -8))
+    return _tile_is_solid(pos)
 
 # --------------------------------- контракт союзников Minions (шаг 31)
 
 ## Точка внутри карты данжа (нужно фазовому рывку Некроманта).
+## Шаг 36: в изометрии координата клетки берётся из TileMapLayer.
 func _pos_in_map(pos: Vector2) -> bool:
-    var tx := int(floor(pos.x / 16.0))
-    var ty := int(floor(pos.y / 16.0))
-    return tx >= 0 and ty >= 0 and tx < DungeonBestiary.MAP_W \
-        and ty < DungeonBestiary.MAP_H
+    var t := _tile_at(pos)
+    return t.x >= 0 and t.y >= 0 and t.x < DungeonBestiary.MAP_W \
+        and t.y < DungeonBestiary.MAP_H
 
 ## Живые враги данжа для союзников (без мёртвых и летящих).
 func _enemy_records() -> Array:
@@ -2843,6 +3711,10 @@ func _ctrl_kick(dir: Vector2, info: Dictionary) -> bool:
         _spawn_slash_arc(player.position + dir * 16.0 + Vector2(0, -10),
             Color(1.0, 0.9, 0.6), 0.9)
         return false
+    # шаг 39: пинок не проходит сквозь стену — физический толчок корпуса
+    if not Combat.line_clear(self, player.position, (foe["node"] as Node2D).position):
+        Sfx.play("swing", -6.0, 0.03, 0.7)
+        return false
     var damage := maxi(1, int(round(float(Game.strike_damage())
         * float(info.get("damage_mult", 1.5)))))
     var foe_node: Node2D = foe["node"]
@@ -2852,7 +3724,11 @@ func _ctrl_kick(dir: Vector2, info: Dictionary) -> bool:
     _hit_foe(foe, damage, false)
     if not bool(foe.get("dead", false)) and not bool(foe.get("boss", false)) \
             and not bool(foe.get("thrown", false)):
-        FoeAi.knockback_foe(self, foe, float(info.get("knockback", 64.0)))
+        # шаг 42: пинок — сильный физический импульс от героя (скольжение
+        # вдоль стен, без телепорта сквозь углы; боссов не трогает)
+        FoeAi.launch_impulse(self, foe,
+            ((foe_node.position - player.position) as Vector2).normalized(),
+            KB_KICK)
         StrikeFx.poof(self, _fx, foe_node.position + Vector2(0, -12),
             Color(0.9, 0.8, 0.55), 4)
     _dash_cd = maxf(0.1, float(info.get("cd", 10.0)))   # шаг 29: кулдаун пинка
@@ -2883,7 +3759,23 @@ func _ctrl_drink_visual(duration: float) -> void:
 ## Если это босс — данж завершается (см. _on_boss_defeated).
 ## Шаг 27: урон проходит через Combat.roll — разброс ±15%, 10% крит x2
 ## (крупная жёлтая цифра и звук crit); в тестах — ровно переданный урон.
-func _hit_foe(foe: Dictionary, damage: int, do_knockback: bool = true) -> void:
+## ШАГ 42: весомое отбрасывание. kb_dir — направление удара (полёт снаряда
+## или вектор «источник -> враг»; по умолчанию — от героя к врагу),
+## kb_mult — множитель базовой силы удара (лёгкие атаки толкают слабо,
+## тяжёлые — сильнее; у каждого приёма/снаряда своя). Сила не зависит от
+## количества наносимых уронов; боссы/крупные враги сопротивляются (см.
+## FoeAi.launch_impulse): у них остаётся вздрагивание без полного отброса.
+const KB_STRIKE := 115.0       # базовый толчок удара героя (~20 px пути)
+const KB_HEAVY_MULT := 1.8     # усиленный (комбо-третий) удар — тяжелее (~36 px)
+const KB_BOLT := 55.0          # снаряд/магия — свой, лёгкий импульс (~10 px)
+const KB_WHIRL := 85.0         # вихрь расшвыивает (~16 px)
+const KB_RAIN := 70.0          # град мечей (~13 px)
+const KB_CLAW := 80.0          # когти оборотня (~15 px)
+const KB_BURST := 100.0        # взрыв маны (~18 px)
+const KB_KICK := 320.0         # пинок варвара — самый сильный (~60 px)
+
+func _hit_foe(foe: Dictionary, damage: int, do_knockback: bool = true,
+        kb_dir: Vector2 = Vector2.INF, kb_mult: float = 1.0) -> void:
     var roll := Combat.roll(damage, 0, Game.combat_variance)
     damage = int(roll["value"])
     var foe_node: Node2D = foe["node"]
@@ -2897,9 +3789,17 @@ func _hit_foe(foe: Dictionary, damage: int, do_knockback: bool = true) -> void:
         Color(1.0, 0.85, 0.6))
     Sfx.play_variant("hit")
     if do_knockback:
-        _knockback_foe(foe, 4.0)
+        var away := (kb_dir if kb_dir.is_finite()
+            else (foe_node.position - player.position))
+        if away.length() < 1.0:
+            away = Vector2(0, 1)
+        FoeAi.launch_impulse(self, foe, away.normalized(),
+            KB_STRIKE * kb_mult)
     if damage >= 15:
         _shake_camera(1.3, 0.12)   # шаг 29: ощутимый удар — лёгкий толчок
+    # шаг 40: кукла врага вздрагивает от попадания
+    if foe["sprite"] is CharDoll:
+        (foe["sprite"] as CharDoll).flinch()
     _flash_foe(foe)
     _show_foe_hp_bar(foe)
     if int(foe["hp"]) <= 0:
@@ -2912,12 +3812,17 @@ func _hit_foe(foe: Dictionary, damage: int, do_knockback: bool = true) -> void:
 func _kill_foe(foe: Dictionary) -> void:
     foe["dead"] = true
     var def: Dictionary = foe["def"]
-    var spr: AnimatedSprite2D = foe["sprite"]
+    var spr = foe["sprite"]
     var flash: Tween = foe.get("flash_tween")
     if flash != null and flash.is_valid():
         flash.kill()
-    spr.stop()
-    spr.rotation = PI / 2.0
+    # шаг 40: объёмная кукла заваливается на бок; плоский спрайт —
+    # как раньше (клонится набок поворотом)
+    if spr is CharDoll:
+        (spr as CharDoll).die()
+    else:
+        spr.stop()
+        spr.rotation = PI / 2.0
     spr.modulate = Color(0.5, 0.47, 0.55)
     (foe["hp_bar"] as ProgressBar).visible = false
     var body: StaticBody2D = foe["body"]
@@ -2941,7 +3846,15 @@ func _kill_foe(foe: Dictionary) -> void:
             + Vector2(0, -float(CHAR_H * foe_scale) - 2), xp_reward)
     _show_hint(String(FOE_LOOT_GOLD_HINT) % [String(foe.get("title",
         def.get("name", "Враг"))), reward], 2.0)
-    if randi() % 100 < 15:
+    # шаг 34: с врага может выпасть одноразовый ключ от запертых комнат
+    # (у элитных «чемпионов» и хранителей — шанс вдвое выше)
+    var key_chance := FOE_KEY_CHANCE \
+        + (FOE_KEY_CHANCE if bool(foe.get("elite", false)) else 0)
+    if randi() % 100 < key_chance:
+        _give_key_drop((foe["node"] as Node2D).position,
+            String(FOE_KEY_HINT) % String(foe.get("title",
+            def.get("name", "Враг"))))
+    elif randi() % 100 < 15:
         var potion := "hp_potion_small" if _floor_num < DungeonBestiary.FLOORS \
             else "hp_potion"
         Game.add_item({"item_id": potion, "title": ItemDB.title(potion),
@@ -2970,7 +3883,7 @@ func _show_foe_hp_bar(foe: Dictionary) -> void:
     bar.visible = true
 
 func _flash_foe(foe: Dictionary) -> void:
-    var spr: AnimatedSprite2D = foe["sprite"]
+    var spr = foe["sprite"]
     var old: Tween = foe.get("flash_tween")
     if old != null and old.is_valid():
         old.kill()
@@ -2989,13 +3902,14 @@ func _flash_player() -> void:
 
 # ------------------------------------------------------------ тайлы/эффекты
 
+## Шаг 36: твёрдость клетки по ТОЧКЕ мира — точка проецируется в ромб
+## клетки через TileMapLayer.local_to_map (вне карты — твёрдая стена).
 func _tile_is_solid(pos: Vector2) -> bool:
-    var tx := int(floor(pos.x / 16.0))
-    var ty := int(floor(pos.y / 16.0))
-    if tx < 0 or ty < 0 or tx >= DungeonBestiary.MAP_W \
-            or ty >= DungeonBestiary.MAP_H:
+    var t := _tile_at(pos)
+    if t.x < 0 or t.y < 0 or t.x >= DungeonBestiary.MAP_W \
+            or t.y >= DungeonBestiary.MAP_H:
         return true
-    return DungeonBestiary.SOLID.contains(_grid[ty][tx])
+    return DungeonBestiary.SOLID.contains(_grid[t.y][t.x])
 
 ## Тряска камеры (шаг 20): короткий сочный сдвиг взгляда.
 ## Шаг 29 (по просьбе автора «экран трясётся постоянно»): мелкие толчки
@@ -3036,10 +3950,11 @@ func _update_camera_shake(delta: float) -> void:
 func _spawn_ring(pos: Vector2, color: Color, scale_to: float) -> void:
     StrikeFx.ring(self, _fx, pos, color, scale_to)
 
-## Отброс врага от удара (шаг 20): на пару пикселей от героя, сквозь
-## стены не проходит; боссов и летящих врагов не трогает.
+## Отброс врага (шаг 20 -> 42): мост к FoeAi — «distance» трактуется как
+## путь разгона импульса (сила = путь * 3.2, скольжение вдоль стен).
+## Основные атаки зовут FoeAi.launch_impulse с явной силой (KB_*).
 func _knockback_foe(foe: Dictionary, distance: float) -> void:
-    FoeAi.knockback_foe(self, foe, distance)   # шаг 28
+    FoeAi.knockback_foe(self, foe, distance)   # шаг 28/42
 
 func _spell_poof(pos: Vector2, color: Color = Color(0.55, 0.85, 0.95)) -> void:
     StrikeFx.poof(self, _fx, pos, color)
@@ -3080,13 +3995,124 @@ func _update_hero_flicker() -> void:
 ## Шаг 27: двойной тап направления — рывок (как в мире; отдельный _input,
 ## потому что движение в данже ловится и когда курсор над экраном ходьбы).
 func _input(event: InputEvent) -> void:
+    # ШАГ 41: вращение камеры — зажатое КОЛЕСИКО мыши + горизонтальный тяг.
+    # Колесо не активирует атаки/способности/UI (удар и приёмы — на ЛКМ/клавишах,
+    # зона кликов интерактива — по ЛКМ), а вращение прекращается СРАЗУ
+    # при отпускании (в _physics_process есть страховка потери фокуса).
+    if event is InputEventMouseButton \
+            and (event as InputEventMouseButton).button_index \
+                == MOUSE_BUTTON_MIDDLE:
+        _cam_drag = (event as InputEventMouseButton).pressed
+        return
+    if event is InputEventMouseMotion and _cam_drag:
+        _cam_yaw_to += (event as InputEventMouseMotion).relative.x \
+                * CAM_ROT_SENS
+        return
     if event.is_echo() or not event.is_pressed() or _player_dead:
         return
     if _dialogue.visible or _inventory_ui.visible:
         return
     for action in ["move_left", "move_right", "move_up", "move_down"]:
         if event.is_action_pressed(action):
-            Combat.on_direction_tap(self, StringName(action))
+            # шаг 41→42: рывок двойным тапом — в кадре ВЗГЛЯДА (W = вперёд
+            # за курсором, S = назад спиной, A/D = вбок), как само движение
+            Combat.on_direction_tap(self, StringName(action),
+                Callable(self, "_look_dir_to_world"))
+
+## Шаг 41: орбита камеры зажатым колесиком. Camera2D в 4.x игнорирует
+## rotation, поэтому «камера вращается вокруг героя» реализована поворотом
+## КААНВАСА мира вокруг плавного анкера камеры (камера сама не крутится и
+## не вертит модель героя произвольно — вращается весь мир, как диорама на
+## поворотном столе). Прицеливание (курсор), снаряды и хитбоксы
+## пересчитываются автоматически: канвас-трансформация учитывает поворот.
+func _update_camera_orbit(delta: float) -> void:
+    if _camera == null or not is_instance_valid(_camera) or player == null:
+        return
+    # потеря фокуса/отпускание кнопки вне окна — вращение стопается
+    if _cam_drag and not (Input.get_mouse_button_mask()
+            & MOUSE_BUTTON_MASK_MIDDLE):
+        _cam_drag = false
+    var diff := _cam_yaw_to - _cam_yaw
+    while diff > PI:
+        diff -= TAU
+    while diff < -PI:
+        diff += TAU
+    _cam_yaw += clampf(diff, -CAM_ROT_RATE * delta, CAM_ROT_RATE * delta)
+    # анкер камеры — плавное следование за героем (прежний smoothing 6/с)
+    if _cam_anchor.distance_to(player.position) > 400.0:
+        _cam_anchor = player.position   # смена этажа/телепорт — без льюпа
+    else:
+        _cam_anchor = _cam_anchor.lerp(player.position,
+                clampf(6.0 * delta, 0.0, 1.0))
+    _camera.position = _cam_anchor
+    # поворот мира вокруг анкера: T(v) = R(yaw)·(v − p) + p
+    _world.rotation = _cam_yaw
+    _world.position = _cam_anchor - _cam_anchor.rotated(_cam_yaw)
+
+## Направление «экранных» осей -> мировое при текущем повороте камеры:
+## W всегда «вверх по экрану», независимо от угла орбиты (последовательное
+## поведение при любом угле; при нулевом — в точности прежние оси мира).
+## Шаг 42: сохранена для совместимости; движение и рывок по двойному тапу
+## теперь идут в кадре ВЗГЛЯДА (см. _look_dir_to_world).
+func _screen_dir_to_world(v: Vector2) -> Vector2:
+    return v.rotated(-_cam_yaw)
+
+## ШАГ 42: кадр ВЗГЛЯДА. Экранный вектор v (W = (0,-1), D = (1,0), ...)
+## переводится в мировое движение ОТНОСИТЕЛЬНО НАПРАВЛЕНИЯ ВЗГЛЯДА героя:
+## W — вперёд (точно туда, куда смотрит модель), S — назад, A/D — вбок
+## (право/лево относительно взгляда). Взгляд — непрерывный вектор на 360°
+## к курсору (с учётом камеры); у легаси-спрайта/тестов без мыши —
+## прежний вектор фасинга (_aim_vector сам выбирает источник).
+## Модель при движении назад/вбок НЕ разворачивается спиной к курсору:
+## разворачивается только траектория (_update_walk_anim меняет анимацию
+## шага по оси движения, кукла продолжает смотреть за курсором).
+func _look_dir_to_world(v: Vector2) -> Vector2:
+    var fwd := _aim_vector()
+    # «право от взгляда»: в экранных координатах Godot (y вниз) поворот
+    # +90° даёт правую руку героя (взгляд юг -> право запад; взгляд
+    # восток -> право юг; взгляд север -> право восток).
+    var right := fwd.rotated(PI * 0.5)
+    var move := fwd * (-v.y) + right * v.x
+    # комбинированные клавиши: длина не больше 1 — диагональ не быстрее
+    return move.limit_length(1.0)
+
+## Шаг 41: мировая точка под курсором (с учётом положения И поворота
+## камеры) — для прицеливания и попаданий.
+func _mouse_world() -> Vector2:
+    if _walk_view == null or player == null:
+        return Vector2.INF
+    return _walk_pos_to_world(_walk_view.get_mouse_position())
+
+## Вектор прицеливания: от героя к курсору (360°); без мыши — прежний
+## вектор взгляда (легаси-спрайт/тесты без рендера).
+## В тестовом прогоне мыши нет: прицел — по фасингу (прежняя семантика
+## старых тестов), если тест явно не задал точку прицела _aim_override
+## (симуляция курсора).
+var _aim_override := Vector2.INF   # только тесты: «куда смотрит курсор»
+
+func _aim_vector() -> Vector2:
+    if player == null:
+        return _facing_vector()
+    if _aim_override.is_finite():
+        var d0 := _aim_override - player.position
+        if d0.length() > 1.0:
+            return d0.normalized()
+    elif Game.under_test(self):
+        return _facing_vector()
+    var m := _mouse_world()
+    if not m.is_finite():
+        return _facing_vector()
+    var dir := m - player.position
+    if dir.length() < 4.0:
+        return _facing_vector()
+    return dir.normalized()
+
+## Кисть героя с экипированным оружием — откуда выходят снаряды/магия.
+func _weapon_muzzle(dir: Vector2) -> Vector2:
+    var off := Vector2(0.0, -13.0)
+    if _player_sprite is CharDoll:
+        off = (_player_sprite as CharDoll).muzzle_offset()
+    return player.position + dir * 11.0 + off
 
 # ------------------------------------------------- смерть героя (шаги 12/13)
 
@@ -3175,7 +4201,7 @@ func _build_joystick() -> void:
 func _build_hud() -> void:
     HudBuilder.build_dungeon(self)   # шаг 28: сборка HUD — в компоненте
 
-## «Подземелье · ур. N/4 · врагов: K» — обновляется на спавне и после убийств.
+## «Подземелье замка · Этаж N/4 · Враги: K» — постоянно, над подсказкой.
 func _update_progress_label() -> void:
     if _hud_floor == null:
         return
@@ -3183,7 +4209,7 @@ func _update_progress_label() -> void:
     for foe in _foes:
         if not bool(foe.get("dead", false)) and not bool(foe.get("boss", false)):
             alive += 1
-    _hud_floor.text = "%s · ур. %d/%d · врагов: %d" % [
+    _hud_floor.text = "%s · Этаж %d/%d · Враги: %d" % [
         DungeonBestiary.dungeon_name(_dungeon_id), _floor_num,
         DungeonBestiary.FLOORS, alive]
 
@@ -3216,16 +4242,20 @@ func _resize_layout() -> void:
                 HudBuilder.reposition_abilities_block(self, view_size.x)
 
 ## ФИКС ПК (шаг 26): в данже вокруг карты нет космоса — камера обязана
-## держать весь обзор СТРОГО внутри карты (64x48 тайлов = 1024x768 px).
+## держать весь обзор СТРОГО внутри карты. Шаг 36: в изометрии карта —
+## ромб шириной (W+H)*8 и высотой (W+H)*4 плюс стены и запас спрайтов.
 ## На широких экранах (4К: экран ходьбы 1920x968) поднимаем zoom, чтобы
 ## вид не выходил за стены: иначе по бокам видна пустота движка.
 func _update_camera_zoom() -> void:
     if _camera == null or not is_instance_valid(_walk_holder):
         return
-    var map_w := float(DungeonBestiary.MAP_W * 16)
-    var map_h := float(DungeonBestiary.MAP_H * 16)
-    var zoom_needed: float = maxf(1.0, maxf(_walk_holder.size.x / map_w,
-        _walk_holder.size.y / map_h))
+    var iso_w := float(DungeonBestiary.MAP_W + DungeonBestiary.MAP_H) * 8.0
+    var iso_h := float(DungeonBestiary.MAP_W + DungeonBestiary.MAP_H) * 4.0 \
+        + float(ISO_WALL_H) + 44.0
+    # шаг 35: камера ближе к герою (2.0 вместо 1.0); формула страхует и
+    # показ всей карты, если держатель окажется меньше карты
+    var zoom_needed: float = maxf(CAMERA_ZOOM, maxf(_walk_holder.size.x / iso_w,
+        _walk_holder.size.y / iso_h))
     _camera.zoom = Vector2(zoom_needed, zoom_needed)
 
 ## Подсказка управления — из автозагрузки Controls (переназначаемые клавиши).
@@ -3237,6 +4267,9 @@ func _refresh_controls_hint() -> void:
     for action in Controls.get_actions():
         _hud_hint.tooltip_text += Controls.get_action_label(action) + ": " \
             + Controls.get_binding_text(action) + "\n"
+    # шаг 41: орбита камеры зажатым колесиком (без переназначения)
+    _hud_hint.tooltip_text += "Вращение камеры: " \
+        + "зажать колесо мыши + тянуть\n"
     _show_hint(Controls.get_hud_hint(
         String(Game.ability_info("q").get("kind", "")) == "spell",
         String(Game.ability_info("q").get("hint", "")),

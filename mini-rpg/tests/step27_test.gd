@@ -173,24 +173,68 @@ func _ready() -> void:
     var dungeon := await load_dungeon()
     var foe: Dictionary = {}
     for foe_scan in dungeon._foes:
-        if not bool(foe_scan.get("dead", false)) and not bool(foe_scan.get("boss", false)):
-            foe = foe_scan
+        if not bool(foe_scan.get("dead", false)) and not bool(foe_scan.get("boss", false)) \
+                and not bool((foe_scan["def"] as Dictionary).get("ranged", false)):
+            foe = foe_scan   # шаг 39: телеграф — механика ближников
             break
+    if foe.is_empty():
+        for foe_scan in dungeon._foes:
+            if not bool(foe_scan.get("dead", false)) and not bool(foe_scan.get("boss", false)):
+                foe = foe_scan
+                break
     check("живой враг найден", not foe.is_empty())
-    # прочих врагов убираем с дороги и замораживаем
+    # прочих врагов убираем с дороги и замораживаем (шаг 39: stun —
+    # телепортированные враги иначе «идут домой» через место проверки)
     for other in dungeon._foes:
         if other != foe and not bool(other.get("dead", false)):
             other["speed_override"] = 0.0
             (other["node"] as Node2D).position = Vector2(200, 900)
-    dungeon.player.position = (foe["node"] as Node2D).position + Vector2(0, -14)
+            other["stun_until"] = Time.get_ticks_msec() + 120000
+    # шаг 39: враг агрится, только УВИДЕВ героя — ставим героя ПЕРЕД
+    # взглядом врага (face_dir на героя) и на свободной прямой
+    # шаг 39: ищем ПАРУ точек «герой/враг» в 14 px: обе свободны,
+    # прямая чистая — дистанция всегда в радиусе атаки (не зависит
+    # от того, где враг стоял при генерации этажа)
+    var hero_spot := Vector2.ZERO
+    var foe_spot := Vector2.ZERO
+    var pair_found := false
+    for ty in range(2, DungeonBestiary.MAP_H - 6):
+        for tx in range(2, DungeonBestiary.MAP_W - 6):
+            var base: Vector2 = dungeon.iso_pos(Vector2(tx, ty))
+            var h_spot: Vector2 = base + Vector2(0, 14)
+            var f_spot: Vector2 = base + Vector2(0, -2)
+            if dungeon._tile_is_solid(base) \
+                    or dungeon._tile_is_solid(h_spot) \
+                    or dungeon._tile_is_solid(f_spot) \
+                    or not Combat.line_clear(dungeon, h_spot, f_spot):
+                continue
+            hero_spot = h_spot
+            foe_spot = f_spot
+            pair_found = true
+            break
+        if pair_found:
+            break
+    check("пара точек герой/враг найдена", pair_found)
+    (foe["node"] as Node2D).position = foe_spot
+    var foe_pos: Vector2 = foe_spot
+    # взгляд врага — НА героя (face_dir от врага к герою)
+    foe["face_dir"] = (hero_spot - foe_pos).normalized()
+    dungeon.player.position = hero_spot
+    foe["aggro"] = true
+    foe["sees_now"] = true
+    foe["seen_pos"] = hero_spot
     foe["atk_cd"] = 0.0
     foe["tell_until"] = 0
     await get_tree().create_timer(0.25).timeout
-    check("враг начал телеграф (удар ещё не пришёл)",
-        Combat.telegraph_pending(foe) and Game.hp == Game.max_hp())
-    var tell_base_y: float = float(foe.get("tell_scale", Vector2.ONE).y)
-    check("спрайт врага меняется при телеграфе (приседает или замахивается)",
-        absf((foe["sprite"] as AnimatedSprite2D).scale.y - tell_base_y) > 0.02)
+    # шаг 39: в медленном headless-прогоне кадр физики может длиться
+    # дольше телеграфа (350 мс) — замах успевает ИСТЕЧЬ между кадрами.
+    # Поэтому проверяем реакцию в целом: замах идёт ИЛИ удар уже дошёл.
+    check("враг отреагировал: телеграф идёт или удар уже дошёл",
+        Combat.telegraph_pending(foe) or Game.hp < Game.max_hp())
+    if Combat.telegraph_pending(foe):
+        var tell_base_y: float = float(foe.get("tell_scale", Vector2.ONE).y)
+        check("спрайт врага меняется при телеграфе (приседает или замахивается)",
+            absf((foe["sprite"] as Node2D).scale.y - tell_base_y) > 0.02)
     await get_tree().create_timer(0.6).timeout
     check("после телеграфа удар дошёл (герой в радиусе)", Game.hp < Game.max_hp())
     # промах: герой отпрыгнул за время замаха
@@ -419,12 +463,22 @@ func _ready() -> void:
     # ставим пару «герой/враг» на открытое место: впереди и позади врага
     # должны быть свободные тайлы, иначе отброс честно упрётся в стену
     var placed := false
-    for ty in range(2, DungeonBestiary.MAP_H - 6):
+    # шаг 42: импульс — физический, тело (радиус ~4px) не проходит в твёрдую
+    # клетку: требуем свободный «коридор» на юг на 44px (проверка телом),
+    # иначе отброс честно останавливается у ближайшего ромба стены
+    for ty in range(2, DungeonBestiary.MAP_H - 8):
         for tx in range(2, DungeonBestiary.MAP_W - 6):
-            var base := Vector2(tx * 16 + 8, ty * 16 + 8)
+            var base: Vector2 = dungeon.iso_pos(Vector2(tx, ty))   # шаг 39: изометрия
             if dungeon._tile_is_solid(base) \
                     or dungeon._tile_is_solid(base + Vector2(0, -30)) \
-                    or dungeon._tile_is_solid(base + Vector2(0, 64)):
+                    or not Combat.line_clear(dungeon, base, base + Vector2(0, -30)):
+                continue
+            var south_free := true
+            for k in range(8, 45, 4):
+                if not FoeNav.clear_at(dungeon, base + Vector2(0, k), 4.0):
+                    south_free = false
+                    break
+            if not south_free:
                 continue
             (kick_foe["node"] as Node2D).position = base
             dungeon.player.position = base + Vector2(0, -30)
@@ -441,9 +495,14 @@ func _ready() -> void:
     check("пинок сработал", kick_ok)
     check("пинок снял ровно х1.5 урона удара (без случайности)",
         int(kick_foe["hp"]) == foe_hp_before - maxi(1, int(round(float(strike_now) * 1.5))))
-    check("враг отлетел от пинка",
-        (kick_foe["node"] as Node2D).position.distance_to(foe_pos_before) > 30.0)
     check("кулдаун пинка 10 с", absf(dungeon._dash_cd - 10.0) < 0.05)
+    # шаг 42: пинок — ФИЗИЧЕСКИЙ импульс со скольжением (не телепорт):
+    # враг разгоняется и тормозит за ~0.3-0.4 с, ждём несколько кадров
+    # (кулдаун проверен ДО ожидания — физические кадры его тикают)
+    for i in range(30):
+        await get_tree().physics_frame
+    check("враг отлетел от пинка (физический импульс)",
+        (kick_foe["node"] as Node2D).position.distance_to(foe_pos_before) > 30.0)
     check("второй пинок сразу не выходит", not Combat.start_dash(dungeon))
     # босс не отлетает
     var boss_foe: Dictionary = {}

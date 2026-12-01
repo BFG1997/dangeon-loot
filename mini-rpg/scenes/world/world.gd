@@ -414,6 +414,10 @@ var _hero_sheet_tex: Texture2D
 var _shadow_tex: Texture2D
 var _pointer_tex: Texture2D
 var _bolt_tex: Texture2D
+# шаг 39: кэш A* для навигации демона/Королевы (FoeNav.build в _ready)
+var _nav_astar: AStar2D = null
+var _nav_w := 0
+var _nav_h := 0
 # --- шаг 6: заклинание мага и фиксы мигания ---
 var _bolts: Array[Dictionary] = []       # летящие стрелы: {node, dir, left}
 var _spell_cd := 0.0                     # кулдаун каста, сек
@@ -500,6 +504,7 @@ func _ready() -> void:
     _build_props()
     _build_npcs()
     _build_doors()
+    FoeNav.build(self)   # шаг 39: A* по сетке мира (демон/Королева обходят стены)
     _build_player()
     _build_hud()
     _build_joystick()
@@ -1219,19 +1224,38 @@ func _update_queen(delta: float) -> void:
         spr.play("idle_down")
         return
     if to.length() > QUEEN_ATTACK_RANGE * 0.8:
+        # шаг 39: Королева идёт по пути A* — обходят стены, не застревает
+        queen["path_t"] = maxf(0.0, float(queen.get("path_t", 0.0)) - delta)
+        var qpath: Array = queen.get("path", [])
+        var qgoal: Vector2 = queen.get("path_goal", Vector2.INF)
+        if qpath.is_empty() or float(queen["path_t"]) <= 0.0 or \
+                (qgoal.is_finite() and qgoal.distance_to(player.position) \
+                > FoeNav.REPATH_SLIP):
+            qpath = FoeNav.find_path(self, node.position, player.position)
+            queen["path"] = qpath
+            queen["path_goal"] = player.position
+            queen["path_t"] = FoeNav.REPATH_TICK
+        var qmoved := false
         var dirv := to.normalized()
-        var step := QUEEN_SPEED * delta
-        var nx := node.position + Vector2(dirv.x, 0.0) * step
-        if not _tile_is_solid(nx):
-            node.position.x = nx.x
-        var ny := node.position + Vector2(0.0, dirv.y) * step
-        if not _tile_is_solid(ny):
-            node.position.y = ny.y
-        if absf(dirv.x) >= absf(dirv.y):
-            spr.play("walk_side")
-            spr.flip_h = dirv.x < 0.0
-        else:
-            spr.play("walk_down" if dirv.y > 0.0 else "walk_up")
+        if not qpath.is_empty():
+            var wp: Vector2 = qpath[0]
+            dirv = (wp - node.position).normalized()
+            var step := QUEEN_SPEED * delta
+            var nx := node.position + Vector2(dirv.x, 0.0) * step
+            if not _tile_is_solid(nx):
+                node.position.x = nx.x
+            var ny := node.position + Vector2(0.0, dirv.y) * step
+            if not _tile_is_solid(ny):
+                node.position.y = ny.y
+            if node.position.distance_to(wp) <= FoeNav.WAYPOINT_EPS:
+                qpath.remove_at(0)
+            qmoved = true
+        if qmoved:
+            if absf(dirv.x) >= absf(dirv.y):
+                spr.play("walk_side")
+                spr.flip_h = dirv.x < 0.0
+            else:
+                spr.play("walk_down" if dirv.y > 0.0 else "walk_up")
     else:
         spr.play("idle_down")
     if to.length() <= QUEEN_ATTACK_RANGE and float(queen.get("atk_cd", 0.0)) <= 0.0:
@@ -1242,6 +1266,13 @@ func _update_queen(delta: float) -> void:
             return
         Combat.end_telegraph(self, queen)
         queen["atk_cd"] = QUEEN_ATTACK_CD
+        # шаг 39: стена между Королевой и героем (в т.ч. вставшая после
+        # начала замаха) — когти бьют в камень, урона нет
+        if not Combat.line_clear(self, node.position, player.position):
+            Sfx.play("swing", -6.0, 0.03, 0.7)
+            _spawn_swing(Combat.wall_point(self, node.position,
+                player.position) + Vector2(0, -12), Color(0.5, 0.25, 0.8))
+            return
         # шаг 31: когти Королевы перехватывает союзник-призыв
         if Minions.intercept(self, node.position, QUEEN_ATTACK_RANGE * 1.2,
                 QUEEN_DAMAGE):
@@ -1889,7 +1920,10 @@ func _bolt_target_at(pos: Vector2) -> Dictionary:
     return _npc_at_point(pos)
 
 ## Шаг 28 (мост для StrikeFx.update_bolts): урон снаряда по NPC.
-func _bolt_hit(target: Dictionary, damage: int) -> void:
+## Шаг 42: мост приёма снаряда получает направление полёта (в мире
+## NPC не отбрасываются — параметр игнорируется, сигнатура совместна).
+func _bolt_hit(target: Dictionary, damage: int,
+        _bolt_dir: Vector2 = Vector2.INF) -> void:
     _hit_npc(target, damage)
 
 ## Живой NPC в точке (шаг 9): прямоугольник тела с учётом масштаба
@@ -2010,6 +2044,10 @@ func _ctrl_kick(dir: Vector2, info: Dictionary) -> bool:
         miss.call()
         _show_hint("Демон вне досягаемости пинка", 1.4)
         return false
+    # шаг 39: пинок не проходит сквозь стену — физический толчок корпуса
+    if not Combat.line_clear(self, player.position, dnode.position):
+        Sfx.play("swing", -6.0, 0.03, 0.7)
+        return false
     var damage := maxi(1, int(round(float(Game.strike_damage())
         * float(info.get("damage_mult", 1.5)))))
     _spawn_slash_arc(dnode.position + Vector2(0, -18), Color(1.0, 0.9, 0.6), 1.3)
@@ -2126,7 +2164,7 @@ func _demon_in_radius(radius: float) -> Dictionary:
 
 ## Вихрь клинка воина: урон оружием демону в радиусе (в мире — только
 ## демон: вихрь клинка в толпе жителей — это бойня, а не приём).
-func _do_whirl(info: Dictionary) -> void:
+func _do_whirl(info: Dictionary) -> void:   # AoE вокруг героя (шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ — стены не блокируют)
     var radius := float(info["radius"])
     var color := Game.strike_swing_color()
     for i in range(8):
@@ -2604,6 +2642,9 @@ func _update_sword_orbit(delta: float) -> void:
             if fnode.position.distance_to(sword.position) \
                     > float(rec["hit_radius"]) + 12.0:
                 continue
+            # шаг 39: клинок не проходит сквозь стену (только видимого врага)
+            if not Combat.line_clear(self, player.position, fnode.position):
+                continue
             _hit_npc(foe, int(rec["damage"]))
             hit_something = true
             break   # один меч — один удар за касание
@@ -2712,7 +2753,7 @@ func _werewolf_pounce(_move_dir: Vector2, info: Dictionary) -> bool:
 ## Град мечей в мире: мечи падают вокруг героя, демон в точке падения
 ## получает урон актуального удара (Game.strike_damage).
 ## Шаг 32: клинков больше с уровнем героя (swords_per_level × (ур.-1)).
-func _do_sword_rain(info: Dictionary) -> void:
+func _do_sword_rain(info: Dictionary) -> void:   # бомбардировка с неба (шаг 39: ИСКЛЮЧЕНИЕ ПО ЗАМЫСЛУ)
     var radius := float(info["radius"])
     var count := maxi(1, int(info["swords"])
         + int(info.get("swords_per_level", 0)) * (Game.level - 1))
@@ -2781,6 +2822,16 @@ func _strike() -> void:
     var dir := _facing_vector()
     var target := _living_npc_in_front(dir)
     var weapon_color := Game.strike_swing_color()
+    # шаг 39: обычный удар НЕ проходит сквозь стены — если между героем
+    # и целью непроходимый тайл, урона нет (взмах бьёт в стену)
+    if not target.is_empty() and not Combat.line_clear(self, player.position,
+            (target["node"] as Node2D).position):
+        var wall := Combat.wall_point(self, player.position,
+            (target["node"] as Node2D).position)
+        _spawn_weapon_swing(dir, weapon_color)
+        _spawn_swing(wall + Vector2(0, -12), weapon_color)
+        Sfx.play("swing", -6.0, 0.03, 0.7)   # глухой стук о камень
+        return
     # шаг 19: оружие видно в замахе, свист — в ушах
     _spawn_weapon_swing(dir, weapon_color)
     Sfx.play("swing")

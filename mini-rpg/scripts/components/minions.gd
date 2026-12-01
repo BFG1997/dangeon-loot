@@ -44,12 +44,17 @@ static func spawn_ally(host, rec: Dictionary) -> Dictionary:
     node.name = "Ally_%s" % String(rec.get("id", "unit"))
     node.position = rally_pos(host, host._minions.size())
     host._add_shadow(node, 0.9 * (float(fw) / 24.0))
-    var spr := AnimatedSprite2D.new()
-    spr.sprite_frames = host._make_frames(load(String(rec["sheet"])), fw, fh)
-    spr.position = Vector2(0, -fh / 2.0 + 3.0)
-    spr.scale = Vector2(1.18, 1.18) if fh <= 32 else Vector2(1.0, 1.0)
+    # шаг 40: объёмная кукла союзника; при переполнении диорамы — плоский спрайт
+    var spr = CharDoll.make_visual(host, String(rec["sheet"]), fw, fh,
+        1.18 if fh <= 32 else 1.0)
+    if spr == null:
+        var legacy := AnimatedSprite2D.new()
+        legacy.sprite_frames = host._make_frames(load(String(rec["sheet"])), fw, fh)
+        legacy.position = Vector2(0, -fh / 2.0 + 3.0)
+        legacy.scale = Vector2(1.18, 1.18) if fh <= 32 else Vector2(1.0, 1.0)
+        legacy.play("idle_down")
+        spr = legacy
     spr.modulate = ally_tint(rec)
-    spr.play("idle_down")
     node.add_child(spr)
     var hp := maxi(1, int(rec["hp"]))
     var bar_w := 24.0 * (float(fw) / 24.0)
@@ -99,7 +104,8 @@ static func ally_tint(rec: Dictionary) -> Color:
         _:
             return rec.get("tint", Color.WHITE)
 
-## Точка в строю: смещение вокруг героя, не в стене.
+## Точка в строю: смещение вокруг героя, тело целиком на полу (шаг 42:
+## clear_at вместо точечной проверки — союзник не появляется вползшим в стену).
 static func rally_pos(host, idx: int) -> Vector2:
     if host.player == null:
         return Vector2.ZERO
@@ -107,9 +113,10 @@ static func rally_pos(host, idx: int) -> Vector2:
     for i in range(RALLY_OFFSETS.size()):
         var off: Vector2 = RALLY_OFFSETS[(idx + i) % RALLY_OFFSETS.size()]
         var candidate := base + off
-        if not host._tile_is_solid(candidate + Vector2(0, -8)):
+        if FoeNav.clear_at(host, candidate):
             return candidate
-    return base   # всё занято — встаёт прямо у ног героя
+    var safe := FoeNav.free_spot_near(host, base)
+    return safe if safe.is_finite() else base   # всё занято — у ног героя
 
 ## Запись призыва Демоноолога (из Game.DEMON_SUMMONS с масштабом уровня).
 static func build_summon_rec(summon_id: String, slot: String, hp: int) -> Dictionary:
@@ -207,7 +214,7 @@ static func update_allies(host, delta: float) -> void:
     var now := Time.get_ticks_msec()
     for ally in host._minions.duplicate():
         var node: Node2D = ally["node"]
-        var spr: AnimatedSprite2D = ally["sprite"]
+        var spr = ally["sprite"]
         if not is_instance_valid(node):
             host._minions.erase(ally)
             continue
@@ -239,7 +246,15 @@ static func update_allies(host, delta: float) -> void:
             spr.play("idle_down")
             spr.flip_h = tnode.position.x < node.position.x
         if dist <= reach and float(ally["atk_cd"]) <= 0.0:
+            # шаг 39: союзник не бьёт сквозь стены — прямая видимость
+            if not Combat.line_clear(host, node.position, tnode.position):
+                ally["atk_cd"] = 0.3   # короткая пауза до перепроверки
+                continue
             ally["atk_cd"] = float(ally["attack_cd"])
+            # шаг 41: анимация замаха союзника (для куклы — свой удар)
+            if spr is CharDoll:
+                (spr as CharDoll).face_to(tnode.position)
+                (spr as CharDoll).attack()
             host._minion_strike_enemy(target, int(ally["dmg"]))
             StrikeFx.swing(host, fx_of(host),
                 tnode.position + Vector2(0, -10), Color(0.85, 0.5, 0.4), 8)
@@ -247,7 +262,7 @@ static func update_allies(host, delta: float) -> void:
 ## Догнать героя и встать в строй.
 static func follow_hero(host, ally: Dictionary, delta: float) -> void:
     var node: Node2D = ally["node"]
-    var spr: AnimatedSprite2D = ally["sprite"]
+    var spr = ally["sprite"]
     var home := rally_pos(host, host._minions.find(ally))
     var to := home - node.position
     if to.length() > TELEPORT_DIST:
@@ -260,20 +275,15 @@ static func follow_hero(host, ally: Dictionary, delta: float) -> void:
         spr.play("idle_down")
         spr.flip_h = (host.player as Node2D).position.x < node.position.x
 
-## Движение союзника по осям с проверкой стен (как у врагов FoeAi.move_foe).
+## Движение союзника — то же скольжение вдоль стен, что у врагов (шаг 42):
+## тело не заходит в твёрдые клетки, путь подвыбирается, стыки не «проглатываются».
 static func move_ally(host, node: Node2D, dirv: Vector2, speed: float,
         delta: float) -> void:
-    if dirv == Vector2.ZERO:
+    if dirv == Vector2.ZERO or speed <= 0.0:
         return
-    var step := speed * delta
-    var nx: Vector2 = node.position + Vector2(dirv.x, 0.0) * step
-    if not host._tile_is_solid(nx + Vector2(0, -8)):
-        node.position.x = nx.x
-    var ny: Vector2 = node.position + Vector2(0.0, dirv.y) * step
-    if not host._tile_is_solid(ny + Vector2(0, -8)):
-        node.position.y = ny.y
+    FoeNav.slide_move(host, node, dirv, speed * delta)
 
-static func anim_for(spr: AnimatedSprite2D, to: Vector2) -> void:
+static func anim_for(spr, to: Vector2) -> void:
     if absf(to.x) >= absf(to.y):
         spr.play("walk_side")
         spr.flip_h = to.x < 0.0
@@ -307,7 +317,7 @@ static func damage_ally(host, ally: Dictionary, damage: int) -> bool:
     bar.value = int(ally["hp"])
     bar.visible = true
     ally["flash_until"] = Time.get_ticks_msec() + ALLY_IFRAMES_MS
-    var spr: AnimatedSprite2D = ally["sprite"]
+    var spr = ally["sprite"]
     spr.modulate = Color(1.0, 0.4, 0.4)
     StrikeFx.damage_label(host, fx_of(host),
         node.position + Vector2(0, -34), damage, true)

@@ -816,6 +816,39 @@ func spend_gold(amount: int) -> bool:
     Saves.request_save()
     return true
 
+# --------------------------------- ключи запертых комнат (шаг 34)
+
+## Шаг 34: ЗАПЕРТЫЕ КОМНАТЫ — одноразовые ключи (key_door, тип "key").
+## Ключ падает из бочек/ящиков, сундуков и с врагов; подходит к ЛЮБОЙ
+## запертой двери любого этажа и ЛЕЖИТ В СУМКЕ — поэтому переживает
+## переходы между этажами и автоматически попадает в сейв (инвентарь
+## сохраняется целиком, отдельного поля не нужно).
+
+## Сколько одноразовых ключей от запертых комнат лежит в сумке.
+func key_count() -> int:
+    var n := 0
+    for item in inventory:
+        if item is Dictionary \
+                and String((item as Dictionary).get("item_id", "")) == "key_door":
+            n += 1
+    return n
+
+## Получить одноразовый ключ (бочка, сундук или враг).
+func add_key() -> void:
+    add_item({"item_id": "key_door", "title": ItemDB.title("key_door"),
+        "quality": "gray"})
+
+## Потратить ключ на дверь. false — ключей нет (дверь не открывается).
+func consume_key() -> bool:
+    for i in range(inventory.size()):
+        var item: Variant = inventory[i]
+        if item is Dictionary and (item as Dictionary).get("item_id", "") \
+                == "key_door":
+            inventory.remove_at(i)
+            inventory_changed.emit()
+            return true
+    return false
+
 # ------------------------------------------------------------- хп и мана (шаг 6)
 
 ## Выпить/съесть предмет: лечит хп и/или ману, предмет исчезает из сумки.
@@ -1110,6 +1143,23 @@ func strike_weapon_icon() -> String:
     if has_weapon():
         return ItemDB.icon(equipped_weapon_id)
     return ""
+
+## Шаг 41: ВИЗУАЛЬНЫЙ класс оружия для 3D-куклы героя — какой предмет
+## показать в руке. Только внешность: урон/свойства предмета не меняются.
+## "none" — кулаки (модель оружия в руке не показывается).
+func strike_weapon_class() -> String:
+    if not has_weapon():
+        return "none"
+    if ItemDB.is_magic(equipped_weapon_id):
+        return "staff"      # посохи/жезлы/сферы — древко со сгустком силы
+    var t := ItemDB.title(equipped_weapon_id).to_lower()
+    if t.contains("кинжал") or t.contains("клык") or t.contains("стилет"):
+        return "dagger"
+    if t.contains("топор") or t.contains("секир") or t.contains("молот") \
+            or t.contains("моргенштерн") or t.contains("тесак") \
+            or t.contains("булава") or t.contains("цеп"):
+        return "axe"
+    return "sword"
 
 # ------------------------------------------------------ смерть NPC (шаг 7)
 

@@ -260,7 +260,11 @@ static func spawn_bolt(host, parent: Node, dir: Vector2, info: Dictionary,
         bolt.modulate = Color(float(col[0]), float(col[1]), float(col[2]))
         var size := float(info.get("size", 1.0))
         bolt.scale = Vector2(size, size)
+        # шаг 41: снаряд рождается из КИСТИ героя с экипированным оружием
+        # (точка у руки по направлению удара), а не из центра тела
         bolt.position = host.player.position + Vector2(0, -14)
+        if host.has_method("_weapon_muzzle"):
+            bolt.position = host._weapon_muzzle(dir)
         bolt.z_index = z
         # шаг 19: снаряды светятся и оставляют тающий след
         if glow_tex == null:
@@ -302,6 +306,14 @@ static func update_bolts(host, parent: Node, delta: float, z: int = 0) -> void:
                         b["trail"] = 0.0
                         trail_dot(host, parent, node.position,
                                 b.get("color", Color(0.55, 0.85, 0.95)), z)
+                # шаг 39: снаряд, вошедший в стену, гибнет РАНЬШЕ проверок
+                # целей — урон за стеной невозможен
+                if host._tile_is_solid(node.position):
+                        poof(host, parent, node.position,
+                                b.get("color", Color(0.55, 0.85, 0.95)), z)
+                        node.queue_free()
+                        host._bolts.remove_at(i)
+                        continue
                 # шаг 9: снаряд бьёт первую живую цель, в чьё тело он попал
                 var target: Dictionary = host._bolt_target_at(node.position)
                 if not target.is_empty():
@@ -310,7 +322,8 @@ static func update_bolts(host, parent: Node, delta: float, z: int = 0) -> void:
                         node.queue_free()
                         host._bolts.remove_at(i)
                         var hit_damage := int(b["damage"])
-                        host._bolt_hit(target, hit_damage)
+                        # шаг 42: направление отбрасывания — полёт снаряда
+                        host._bolt_hit(target, hit_damage, b["dir"] as Vector2)
                         # шаг 32: снаряд F-атаки несёт эффект оружия
                         # (яд/горение/страх/оглушение/похищение жизни)
                         var effect := String(b.get("effect", ""))
@@ -319,7 +332,7 @@ static func update_bolts(host, parent: Node, delta: float, z: int = 0) -> void:
                                         float(b.get("effect_sec", 0.0)))
                         continue
                 var faded := float(b["left"]) <= 0.0
-                if faded or host._tile_is_solid(node.position):
+                if faded:
                         poof(host, parent, node.position,
                                 b.get("color", Color(0.55, 0.85, 0.95)), z)
                         node.queue_free()
@@ -378,6 +391,14 @@ static func update_foe_bolts(host, parent: Node, delta: float) -> void:
                 var step: Vector2 = (b["dir"] as Vector2) * float(b["speed"]) * delta
                 node.position += step
                 b["left"] = float(b["left"]) - step.length()
+                # шаг 39: болт врага, вошедший в стену, гибнет РАНЬШЕ проверки
+                # попадания в героя — урон за стеной невозможен
+                if host._tile_is_solid(node.position):
+                        poof(host, parent, node.position,
+                                b.get("color", Color(0.7, 0.8, 0.7)))
+                        node.queue_free()
+                        host._foe_bolts.remove_at(i)
+                        continue
                 var hit: bool = absf(node.position.x - host.player.position.x) <= 9.0 \
                         and node.position.y >= host.player.position.y - 28.0 \
                         and node.position.y <= host.player.position.y + 4.0
@@ -393,7 +414,7 @@ static func update_foe_bolts(host, parent: Node, delta: float) -> void:
                         host._flash_player()
                         continue
                 var faded := float(b["left"]) <= 0.0
-                if faded or host._tile_is_solid(node.position):
+                if faded:
                         poof(host, parent, node.position, b.get("color", Color(0.7, 0.8, 0.7)))
                         node.queue_free()
                         host._foe_bolts.remove_at(i)
@@ -404,7 +425,7 @@ static func update_foe_bolts(host, parent: Node, delta: float) -> void:
 ## (наклон спрайта назад с «пьяным» колебанием), вокруг летят зелёные
 ## пузырьки; в конце — тихий «бульк». Flask из инвентаря не тратится.
 static func drink_pose(host, seconds: float) -> void:
-        var spr: AnimatedSprite2D = host._player_sprite
+        var spr: Node2D = host._player_sprite
         if spr != null:
                 var tw: Tween = host.create_tween()   # шаг 23: умирает со сценой
                 tw.tween_property(spr, "rotation", -0.38, 0.28) \
@@ -443,7 +464,7 @@ static func drink_pose(host, seconds: float) -> void:
 ## направлению удара и пружиной возвращается; масштаб запоминается,
 ## чтобы не ломать «Гнев титана».
 static func kick_pose(host, dir: Vector2) -> void:
-        var spr: AnimatedSprite2D = host._player_sprite
+        var spr: Node2D = host._player_sprite
         if spr == null or host.player == null:
                 return
         var base_scale: Vector2 = spr.scale

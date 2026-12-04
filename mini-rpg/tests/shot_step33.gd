@@ -19,6 +19,7 @@ func _ready() -> void:
     Game.dungeon_floor = 1
     var dungeon: Node2D = (load("res://scenes/dungeon/dungeon.tscn") as PackedScene).instantiate()
     add_child(dungeon)
+    dungeon._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().process_frame
     await get_tree().process_frame
     dungeon._on_t_pressed()          # превращение в оборотня
@@ -44,6 +45,7 @@ func _ready() -> void:
     Game.add_gold(333)
     dungeon = (load("res://scenes/dungeon/dungeon.tscn") as PackedScene).instantiate()
     add_child(dungeon)
+    dungeon._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().process_frame
     await get_tree().process_frame
     var pm: PauseMenu = dungeon._pause_menu

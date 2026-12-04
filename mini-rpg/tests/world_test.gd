@@ -56,6 +56,7 @@ func _ready() -> void:
 
     var world: Node2D = (load("res://scenes/world/world.tscn") as PackedScene).instantiate()
     add_child(world)
+    world._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().process_frame
     await get_tree().process_frame
 

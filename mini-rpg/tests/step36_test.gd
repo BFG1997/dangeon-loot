@@ -29,10 +29,11 @@ func _ready() -> void:
         "res://assets/tilesets/dungeon_tiles_iso_floor.png")
     var wall_tex: Texture2D = load(
         "res://assets/tilesets/dungeon_tiles_iso_wall.png")
-    check("атлас полов 256x416 (8x26 клеток 32x16, HD 2x)",
-        floor_tex.get_size() == Vector2(256, 416))
-    check("атлас стен 256x3360 (8x42 блоков 32x80, HD 2x, окна 26..41)",
-        wall_tex.get_size() == Vector2(256, 3360))
+    # РАБОТА НАД ОШИБКАМИ (п.4): ряд 26 — «дыра» лестницы вниз: 416 → 432
+    check("атлас полов 256x432 (27 рядов 32x16; ряд 26 — дыра, п.4)",
+        floor_tex.get_size() == Vector2(256, 432))
+    check("атлас стен 256x6720 (шаг44 cutaway, HD 2x)",
+        wall_tex.get_size() == Vector2(256, 6720))
     var fimg := Image.new()
     fimg.load(ProjectSettings.globalize_path(
         "res://assets/tilesets/dungeon_tiles_iso_floor.png"))
@@ -60,6 +61,7 @@ func _ready() -> void:
     var dungeon: Node2D = (load("res://scenes/dungeon/dungeon.tscn")
         as PackedScene).instantiate()
     add_child(dungeon)
+    dungeon._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().process_frame
     await get_tree().process_frame
 
@@ -178,7 +180,18 @@ func _ready() -> void:
             / dungeon.ISO_TEX_SCALE)
         if DungeonBestiary.SOLID.contains(dungeon._grid[stile.y][stile.x]):
             stairs_ok = false
-    check("лестницы стоят на проходимых ромбах", stairs_ok)
+    # РАБОТА НАД ОШИБКАМИ (п.3/5): клетки лестниц — ТВЁРДЫЕ (сквозь не
+    # пройти; вход — клик/Е): проверяем, что «<» и «>» — SOLID
+    var stairs_solid := true
+    for store in [dungeon._stairs_up, dungeon._stairs_down]:
+        if (store as Dictionary).is_empty():
+            continue
+        var spos2: Vector2 = store["pos"]
+        var stile2: Vector2i = ground.local_to_map(spos2
+            / dungeon.ISO_TEX_SCALE)
+        if not DungeonBestiary.SOLID.contains(dungeon._grid[stile2.y][stile2.x]):
+            stairs_solid = false
+    check("лестницы — ТВЁРДЫЕ ромбы (п.3/5: сквозь не пройти)", stairs_solid)
     var foes_ok := true
     for foe in dungeon._foes:
         var fn: Node2D = foe["node"]

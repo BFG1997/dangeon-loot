@@ -658,10 +658,11 @@ const TORCHES_MAX := 46
 ## "." — каменный пол, "b" — пол с костями, "w" — паутина, "x" — кровь,
 ## "g" — светящаяся трещина, "p" — ковёр, "m" — золотая мозаика,
 ## "<" — лестница наверх, ">" — лестница вниз, "X" — выход в замок.
-## Все, кроме "#" и "o", проходимы; спавнить врагов/сундуки можно
-## только на «чистых полах» (см. _open_floor).
-## Шаг 34: «D» — запертая дверь (твёрдая, пока не открыт ключом).
-const SOLID := "#oD"
+## Шаг 34: «D» — запертая дверь (твёрдая, пока не открыт ключом),
+## «d» — обычная дверь (твёрдая до открытия).
+## РАБОТА НАД ОШИБКАМИ (п.3/п.5): «<» и «>» — ТВЁРДЫЕ клетки — сквозь
+## лестницу больше не пройти насквозь; вход — клик/E по зоне лестницы.
+const SOLID := "#oDd<>"
 
 ## Сгенерировать этаж floor_num (1..4). Возвращает:
 ## {"grid": Array[String], "spawn": Vector2i, "up": Vector2i,
@@ -718,7 +719,9 @@ static func generate_floor(floor_num: int, boss_present: bool,
     if is_boss_floor:
         up = _room_center(ante)
     _set_cell(grid, up, "<")
-    spawn = up
+    # РАБОТА НАД ОШИБКАМИ (п.5): клетка лестницы наверх ТВЁРДАЯ — герой
+    # не встаёт НА «<»; спавн — ближайший открытый пол рядом с лестницей
+    spawn = _spawn_near_stairs(grid, up)
     var down := Vector2i(-1, -1)
     if not is_boss_floor:
         down = _room_center(rooms[rooms.size() - 1])
@@ -765,6 +768,16 @@ static func generate_floor(floor_num: int, boss_present: bool,
         vault, ante, is_boss_floor)
     var door_tiles := _door_tiles_of(locked)
 
+    # ШАГ 50: ОБЫЧНЫЕ ДВЕРИ — комнаты, не занятые запертыми «D»,
+    # герметизируются кольцом стен с одной дверью «d» (открывается
+    # бесплатно, ключ не нужен — софтлока нет по построению). Дверь
+    # стоит перпендикулярно стене и ведёт ТОЛЬКО в закрытое помещение.
+    var plain_info := _pick_plain_doors(grid, rooms, spawn, up, down,
+        locked, is_boss_floor)
+    var plain_doors: Array[Vector2i] = []
+    for rec in plain_info:
+        plain_doors.append(rec["door"])
+
     # враги: по свободным полам; стартовая комната и прихожая — тихие,
     # сокровищница — территория хранителя, в зале босса — не вплотную
     # к боссу. Элитные чемпионы: хранитель сокровищницы (всегда элита)
@@ -804,15 +817,32 @@ static func generate_floor(floor_num: int, boss_present: bool,
         "torch_tiles": torch_tiles, "prop_tiles": prop_tiles,
         "vault_center": vault_center, "boss_tile": boss_tile,
         "exit_tile": exit_tile,
-        "locked_rooms": locked, "door_tiles": door_tiles}
+        "locked_rooms": locked, "door_tiles": door_tiles,
+        "plain_doors": plain_doors, "plain_door_rooms": plain_info,
+        "rooms": rooms}
 
 ## Проходимый «чистый» пол (можно спавнить врагов, сундуки, декор):
-## не стена/колонна и не лестница/выход.
+## не стена/колонна/дверь/лестница и не выход.
 static func _open_floor(grid: Array[String], t: Vector2i) -> bool:
     if t.x < 0 or t.y < 0 or t.x >= MAP_W or t.y >= MAP_H:
         return false
     var ch := String(grid[t.y][t.x])
     return not SOLID.contains(ch) and ch != "<" and ch != ">" and ch != "X"
+
+## РАБОТА НАД ОШИБКАМИ (п.5): спавн героя — открытая клетка рядом с
+## лестницей наверх (сама «<» теперь твёрдая, стоять на ней нельзя).
+## Спираль вокруг лестницы: ближайший «чистый» пол.
+static func _spawn_near_stairs(grid: Array[String], stair: Vector2i) -> Vector2i:
+    var offsets := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1),
+        Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1),
+        Vector2i(-1, -1), Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2),
+        Vector2i(0, -2), Vector2i(2, 1), Vector2i(-2, 1), Vector2i(1, 2),
+        Vector2i(1, -2), Vector2i(2, 2), Vector2i(-2, 2)]
+    for off in offsets:
+        var t: Vector2i = stair + off
+        if _open_floor(grid, t):
+            return t
+    return stair   # страховка: встать на саму лестницу
 
 ## Прямоугольная комната, вырезанная в камне.
 static func _carve_rect(grid: Array[String], rect: Rect2i) -> void:
@@ -829,41 +859,223 @@ static func _fill_rect(grid: Array[String], rect: Rect2i, symbol: String) -> voi
             if String(grid[t.y][t.x]) == ".":
                 _set_cell(grid, t, symbol)
 
-## Комнаты: 20–26 БОЛЬШИХ прямоугольника без пересечений (с зазором 1 тайл;
-## шаг 42: размеры 14–28 на 11–18 — крупные боевые залы и средние комнаты;
-## avoid — уже занятые залы (зал босса и прихожая на 4-м этаже).
+## ============================================ ШАГ 54: СИСТЕМНАЯ ГЕНЕРАЦИЯ
+## «Готовые элементы» вместо полного рандома:
+## 1) ПОМЕЩЕНИЯ строятся ШАБЛОНАМИ (_tpl_*): каркас — колонные ряды,
+##    альковы, ковровая дорожка, алтарная ниша заданы заранее; от этажа
+##    к этажу меняются только ПАРАМЕТРЫ (размер, шаг колонн, плотность
+##    декора) и ПОРЯДОК шаблонов.
+## 2) РАЗМЕЩЕНИЕ — ЗОННАЯ СЕТКА «кварталов»: карта делится на ZONES_X x
+##    ZONES_Y зон; в зоне — 1 помещение, в каждой второй — 2. Комнаты не
+##    пересекаются ПО ПОСТРОЕНИЮ (поле от края подзоны), джиттер ±3.
+## 3) КОРИДОРЫ — остовное дерево центров (Прим) плюс 2–4 петли между
+##    близкими комнатами: связи короткие и системные, без «спагетти».
+const ZONES_X := 4        # зон по X (карта 160 -> зона 39 клеток)
+const ZONES_Y := 3        # зон по Y (карта 118 -> зона 38 клеток)
+const ROOM_FIT_PAD := 2   # поле помещения от края (под)зоны
+const ROOM_JITTER := 3    # джиттер центра помещения в подзоне
+
+## Каталог шаблонов помещений: id + диапазоны размеров (в клетках).
+static func _template_list() -> Array[Dictionary]:
+    return [
+        {"id": "colonnade", "w": Vector2i(22, 36), "h": Vector2i(12, 17)},
+        {"id": "cells", "w": Vector2i(18, 24), "h": Vector2i(11, 15)},
+        {"id": "chapel", "w": Vector2i(20, 28), "h": Vector2i(12, 16)},
+        {"id": "library", "w": Vector2i(20, 28), "h": Vector2i(11, 16)},
+        {"id": "cistern", "w": Vector2i(19, 26), "h": Vector2i(12, 16)},
+        {"id": "barracks", "w": Vector2i(22, 32), "h": Vector2i(11, 15)},
+    ]
+
+## Комнаты этажа: ЗОННАЯ СЕТКА + ШАБЛОНЫ (шаг 54) вместо россыпи
+## случайных прямоугольников. avoid — занятые залы (зал босса и
+## прихожая на 4-м этаже): под ними зоны не застраиваются.
 static func _carve_rooms(grid: Array[String], avoid: Array[Rect2i] = []) \
         -> Array[Rect2i]:
     var rooms: Array[Rect2i] = []
-    var want := randi_range(20, 26)
-    var guard := 0
-    while rooms.size() < want and guard < 5000:
-        guard += 1
-        var w := randi_range(14, 28)
-        var h := randi_range(11, 18)
-        var x := randi_range(1, MAP_W - w - 1)
-        var y := randi_range(1, MAP_H - h - 1)
-        var room := Rect2i(x, y, w, h)
-        var overlaps := false
-        for other in avoid:
-            # Rect2i.grow (не «grows»): расширение на 1 тайл — зазор
-            if room.grow(1).intersects(other.grow(1)):
-                overlaps = true
-                break
-        if not overlaps:
-            for other in rooms:
-                if room.grow(1).intersects(other.grow(1)):
-                    overlaps = true
-                    break
-        if overlaps:
-            continue
-        rooms.append(room)
-        _carve_rect(grid, room)
+    var tpls := _template_list()
+    var order: Array[int] = []
+    for i in range(tpls.size()):
+        order.append(i)
+    for i in range(order.size() - 1, 0, -1):
+        var j := randi() % (i + 1)   # все шаблоны на этаже, порядок случайный
+        var tmp: int = order[i]
+        order[i] = order[j]
+        order[j] = tmp
+    var ti := 0
+    var zw := (MAP_W - 2) / ZONES_X
+    var zh := (MAP_H - 2) / ZONES_Y
+    for zy in range(ZONES_Y):
+        for zx in range(ZONES_X):
+            var zone := Rect2i(1 + zx * zw, 1 + zy * zh, zw, zh)
+            # в КАЖДОЙ зоне — два помещения (24 на этаж: площадь пола
+            # держится на уровне шага 42); ось деления зоны чередуется
+            # «шахматкой»: X-половины дают узкие кельи, Y-половины
+            # сохраняют шаблону полный размер — кварталы разносятся
+            var along_x := (zx + zy) % 2 == 0
+            for half in range(2):
+                var sub := zone
+                if along_x:
+                    sub = Rect2i(zone.position.x + half * (zw / 2),
+                        zone.position.y, zw / 2, zh)
+                else:
+                    sub = Rect2i(zone.position.x,
+                        zone.position.y + half * (zh / 2), zw, zh / 2)
+                var busy := false
+                for av in avoid:
+                    if (sub as Rect2i).grow(-ROOM_FIT_PAD) \
+                            .intersects((av as Rect2i).grow(1)):
+                        busy = true
+                        break
+                if busy:
+                    continue
+                var tpl: Dictionary = tpls[order[ti % order.size()]]
+                ti += 1
+                var w := clampi(randi_range(int(tpl["w"].x), int(tpl["w"].y)),
+                    10, sub.size.x - ROOM_FIT_PAD)
+                var hgt := clampi(randi_range(int(tpl["h"].x), int(tpl["h"].y)),
+                    9, sub.size.y - ROOM_FIT_PAD)
+                var x := sub.position.x + (sub.size.x - w) / 2 \
+                    + randi_range(-ROOM_JITTER, ROOM_JITTER)
+                var y := sub.position.y + (sub.size.y - hgt) / 2 \
+                    + randi_range(-ROOM_JITTER, ROOM_JITTER)
+                x = clampi(x, sub.position.x + 1,
+                    sub.position.x + sub.size.x - w - 1)
+                y = clampi(y, sub.position.y + 1,
+                    sub.position.y + sub.size.y - hgt - 1)
+                var room := Rect2i(x, y, w, hgt)
+                # страховка: джиттер не должен подвести комнаты вплотную
+                var overlaps := false
+                for other in avoid:
+                    if room.grow(1).intersects((other as Rect2i).grow(1)):
+                        overlaps = true
+                        break
+                if not overlaps:
+                    for other in rooms:
+                        if room.grow(1).intersects((other as Rect2i).grow(1)):
+                            overlaps = true
+                            break
+                if overlaps:
+                    continue
+                rooms.append(room)
+                _carve_rect(grid, room)
+                _build_template(grid, room, String(tpl["id"]))
     if rooms.is_empty():
         var fallback := Rect2i(2, 2, 9, 6)
         rooms.append(fallback)
         _carve_rect(grid, fallback)
     return rooms
+
+## Диспетчер шаблонов: каркас помещения строит готовый элемент.
+static func _build_template(grid: Array[String], room: Rect2i,
+        id: String) -> void:
+    match id:
+        "colonnade":
+            _tpl_colonnade(grid, room)
+        "cells":
+            _tpl_cells(grid, room)
+        "chapel":
+            _tpl_chapel(grid, room)
+        "library":
+            _tpl_library(grid, room)
+        "cistern":
+            _tpl_cistern(grid, room)
+        _:
+            _tpl_barracks(grid, room)
+
+## Клетка интерьера под элемент шаблона (только чистый пол, вне кольца).
+static func _tpl_set(grid: Array[String], t: Vector2i, sym: String) -> void:
+    if _open_floor(grid, t):
+        _set_cell(grid, t, sym)
+
+## КОЛОННЫЙ ЗАЛ: два ряда колонн вдоль длинной оси (шаг 3–4), между
+## ними — ковровая дорожка шириной 2.
+static func _tpl_colonnade(grid: Array[String], room: Rect2i) -> void:
+    var step := 3 + randi() % 2
+    if room.size.x >= room.size.y:
+        for x in range(room.position.x + 2, room.end.x - 2, step):
+            _tpl_set(grid, Vector2i(x, room.position.y + 2), "o")
+            _tpl_set(grid, Vector2i(x, room.end.y - 3), "o")
+        var cy := room.position.y + room.size.y / 2
+        for x in range(room.position.x + 1, room.end.x - 1):
+            _tpl_set(grid, Vector2i(x, cy), "p")
+            if room.size.y >= 13:
+                _tpl_set(grid, Vector2i(x, cy + 1), "p")
+    else:
+        for y in range(room.position.y + 2, room.end.y - 2, step):
+            _tpl_set(grid, Vector2i(room.position.x + 2, y), "o")
+            _tpl_set(grid, Vector2i(room.end.x - 3, y), "o")
+        var cx := room.position.x + room.size.x / 2
+        for y in range(room.position.y + 1, room.end.y - 1):
+            _tpl_set(grid, Vector2i(cx, y), "p")
+            if room.size.x >= 13:
+                _tpl_set(grid, Vector2i(cx + 1, y), "p")
+
+## КЕЛЬИ: частая сетка колонных кластеров 2x2 (шаг 4–5) — множество
+## маленьких альковов; в паре альковов — кости.
+static func _tpl_cells(grid: Array[String], room: Rect2i) -> void:
+    var step := 4 + randi() % 2
+    for y in range(room.position.y + 2, room.end.y - 2, step):
+        for x in range(room.position.x + 2, room.end.x - 2, step):
+            _tpl_set(grid, Vector2i(x, y), "o")
+            _tpl_set(grid, Vector2i(x + 1, y), "o")
+            _tpl_set(grid, Vector2i(x, y + 1), "o")
+            _tpl_set(grid, Vector2i(x + 1, y + 1), "o")
+    for i in range(2 + randi() % 3):
+        _tpl_set(grid, Vector2i(
+            randi_range(room.position.x + 1, room.end.x - 2),
+            randi_range(room.position.y + 1, room.end.y - 2)), "b")
+
+## ХРАМ: ковровый проход вдоль вертикальной оси, колонные линии по бокам,
+## у северной кромки — алтарная ниша со светящимися трещинами.
+static func _tpl_chapel(grid: Array[String], room: Rect2i) -> void:
+    var cx := room.position.x + room.size.x / 2
+    for y in range(room.position.y + 1, room.end.y - 1):
+        _tpl_set(grid, Vector2i(cx, y), "p")
+        if room.size.x >= 16:
+            _tpl_set(grid, Vector2i(cx + 1, y), "p")
+    for y in range(room.position.y + 2, room.end.y - 2, 3):
+        _tpl_set(grid, Vector2i(room.position.x + 2, y), "o")
+        _tpl_set(grid, Vector2i(room.end.x - 3, y), "o")
+    for i in range(2 + randi() % 2):
+        _tpl_set(grid, Vector2i(cx - 1 + i, room.position.y + 1), "g")
+
+## БИБЛИОТЕКА: ряды «стеллажей» — пары колонн 1x2 с проходами шириной 3;
+## между рядами — кости и паутина по вкусу распорядителя.
+static func _tpl_library(grid: Array[String], room: Rect2i) -> void:
+    for x in range(room.position.x + 2, room.end.x - 2, 4):
+        for y in range(room.position.y + 2, room.end.y - 2, 3):
+            _tpl_set(grid, Vector2i(x, y), "o")
+            _tpl_set(grid, Vector2i(x, y + 1), "o")
+    for i in range(2 + randi() % 3):
+        _tpl_set(grid, Vector2i(
+            randi_range(room.position.x + 1, room.end.x - 2),
+            randi_range(room.position.y + 1, room.end.y - 2)), "b")
+
+## ЦИСТЕРНА: редкие колонны-опоры свода и светящиеся трещины — «вода»
+## подземелья; элементы разбросаны, проходы сохранены.
+static func _tpl_cistern(grid: Array[String], room: Rect2i) -> void:
+    for i in range(5 + randi() % 4):
+        _tpl_set(grid, Vector2i(
+            randi_range(room.position.x + 2, room.end.x - 3),
+            randi_range(room.position.y + 2, room.end.y - 3)), "o")
+    for i in range(4 + randi() % 3):
+        _tpl_set(grid, Vector2i(
+            randi_range(room.position.x + 1, room.end.x - 2),
+            randi_range(room.position.y + 1, room.end.y - 2)), "g")
+
+## КАЗАРМА: длинный зал; пары колонн у стен (по два блока с каждой
+## стороны), центр свободен под строй.
+static func _tpl_barracks(grid: Array[String], room: Rect2i) -> void:
+    if room.size.x >= room.size.y:
+        for x0 in [room.position.x + 3, room.end.x - 5]:
+            for dy in [1, room.size.y - 2]:
+                _tpl_set(grid, Vector2i(x0, room.position.y + dy), "o")
+                _tpl_set(grid, Vector2i(x0 + 1, room.position.y + dy), "o")
+    else:
+        for y0 in [room.position.y + 3, room.end.y - 5]:
+            for dx in [1, room.size.x - 2]:
+                _tpl_set(grid, Vector2i(room.position.x + dx, y0), "o")
+                _tpl_set(grid, Vector2i(room.position.x + dx, y0 + 1), "o")
 
 ## Самая дальняя от точки комната (для сокровищницы).
 static func _farthest_room(rooms: Array[Rect2i], from: Vector2i) -> Rect2i:
@@ -876,41 +1088,100 @@ static func _farthest_room(rooms: Array[Rect2i], from: Vector2i) -> Rect2i:
             best = rooms[i]
     return best
 
-## Соединить комнаты последовательными Г-образными коридорами ШИРИНОЙ 5
-## (шаг 41: основных маршрутов стало вдвое больше места — герой, несколько
-## врагов и призывы расходятся в коридоре свободно, в коридоре 5 тайлов
-## ~80 px в свету) плюс пара случайных петель, чтобы карта не была тупиковой
-## цепочкой.
+## Соединить комнаты: ШАГ 54 — остовное дерево центров (алгоритм Прима;
+## Г-образные коридоры ШИРИНОЙ 5 — шаг 41) плюс 2–4 петли между БЛИЗКИМИ
+## комнатами, чтобы карта не была тупиковой цепочкой. Связи короткие и
+## системные: каждая комната привязывается к ближайшей уже связанной.
 static func _connect_rooms(grid: Array[String], rooms: Array[Rect2i]) -> void:
-    for i in range(1, rooms.size()):
-        var a := _room_center(rooms[i - 1])
-        var b := _room_center(rooms[i])
-        _carve_l_corridor(grid, a, b)
-    if rooms.size() >= 4:
-        var extra := randi_range(3, 6)
-        for i in range(extra):
-            var a := _room_center(rooms[randi() % rooms.size()])
-            var b := _room_center(rooms[randi() % rooms.size()])
-            if a != b:
-                _carve_l_corridor(grid, a, b)
+    if rooms.is_empty():
+        return
+    var centers: Array[Vector2i] = []
+    for r in rooms:
+        centers.append(_room_center(r))
+    var linked := {0: true}
+    var linked_pairs := {}
+    while linked.size() < rooms.size():
+        var best_new := -1
+        var best_from := -1
+        var best_d := 1 << 30
+        for a in linked.keys():
+            for b in range(rooms.size()):
+                if linked.has(b):
+                    continue
+                var d := int(centers[a].distance_squared_to(centers[b]))
+                if d < best_d:
+                    best_d = d
+                    best_new = b
+                    best_from = a
+        if best_new < 0:
+            break
+        linked[best_new] = true
+        linked_pairs[_pair_key(best_new, best_from)] = true
+        _carve_corridor(grid, rooms[best_from], rooms[best_new])
+    # петли: 2–4 дополнительных прохода — маршруты не превращаются
+    # в единственную длинную нитку
+    var extra := randi_range(5, 7)
+    var guard := 0
+    while extra > 0 and guard < 60:
+        guard += 1
+        var a := randi() % rooms.size()
+        var b := randi() % rooms.size()
+        if a == b or linked_pairs.has(_pair_key(a, b)):
+            continue
+        if centers[a].distance_to(centers[b]) > 46.0:
+            continue          # петли — только между близкими комнатами
+        linked_pairs[_pair_key(a, b)] = true
+        _carve_corridor(grid, rooms[a], rooms[b])
+        extra -= 1
 
-static func _carve_l_corridor(grid: Array[String], a: Vector2i, b: Vector2i) -> void:
-    var x := a.x
-    var y := a.y
-    # горизонтальный ход: ПЯТЬ клеток по вертикали (ширина 5 — шаг 41)
-    while x != b.x:
+static func _pair_key(a: int, b: int) -> String:
+    return "%d_%d" % [mini(a, b), maxi(a, b)]
+
+## ШАГ 54: КОРИДОР МЕЖДУ КОМНАТАМИ С ПЛАНИРУЕМЫМИ ВХОДАМИ.
+## Маршрут идёт через угловую точку P за юго-восточными углами обеих
+## комнат: P.x = max(A.end.x, B.end.x)+1, P.y = max(A.end.y, B.end.y)+1.
+##   вариант «восток»:  центр A -> восток до P.x (проём в восточном
+##                      кольце A) -> юг до P.y -> запад до центра B ->
+##                      север в комнату (проём в ЮЖНОМ кольце B);
+##   вариант «юг»:      центр A -> юг до P.y (проём в южном кольце A)
+##                      -> восток/запад до B -> север в комнату.
+## У каждой связанной комнаты появляются проёмы на ЮЖНЫХ/ВОСТОЧНЫХ
+## кольцах — там фасад виден из коридора и возможна дверь (шаг 52).
+## Раньше Г-сгиб выбирался случайно, и большинство входов приходилось
+## на невидимые стороны: мест под двери почти не оставалось.
+static func _carve_corridor(grid: Array[String], ra: Rect2i,
+        rb: Rect2i) -> void:
+    var ca := _room_center(ra)
+    var cb := _room_center(rb)
+    var px := maxi(ra.end.x, rb.end.x) + 1
+    var py := maxi(ra.end.y, rb.end.y) + 1
+    if randi() % 2 == 0:
+        _carve_h_run(grid, ca.x, px, ca.y)       # восток из A
+        _carve_v_run(grid, ca.y, py, px)         # юг вдоль P.x
+        _carve_h_run(grid, px, cb.x, py)         # запад к B
+        _carve_v_run(grid, py, cb.y, cb.x)       # север в B
+    else:
+        _carve_v_run(grid, ca.y, py, ca.x)       # юг из A
+        _carve_h_run(grid, ca.x, cb.x, py)       # к B вдоль P.y
+        _carve_v_run(grid, py, cb.y, cb.x)       # север в B
+
+## Горизонтальный пробег коридора: от x0 до x1 (включительно), ширина 5.
+static func _carve_h_run(grid: Array[String], x0: int, x1: int, y: int) -> void:
+    var step := 1 if x1 >= x0 else -1
+    var x := x0
+    while x != x1:
         _carve_strip_h(grid, x, y)
-        if x < b.x:
-            _carve_strip_h(grid, x + 1, y)
-        x += 1 if x < b.x else -1
-    # вертикальный ход: ПЯТЬ клеток по горизонтали (ширина 5 — шаг 41;
-    # иначе реквизит или колонна замуруют единственный путь, шаг 15)
-    while y != b.y:
+        x += step
+    _carve_strip_h(grid, x1, y)
+
+## Вертикальный пробег коридора: от y0 до y1 (включительно), ширина 5.
+static func _carve_v_run(grid: Array[String], y0: int, y1: int, x: int) -> void:
+    var step := 1 if y1 >= y0 else -1
+    var y := y0
+    while y != y1:
         _carve_strip_v(grid, x, y)
-        if y < b.y:
-            _carve_strip_v(grid, x, y + 1)
-        y += 1 if y < b.y else -1
-    _carve_strip_v(grid, x, y)
+        y += step
+    _carve_strip_v(grid, x, y1)
 
 ## Клетка горизонтального коридора + четыре под ней (ширина коридора 5).
 ## Край карты не трогается: _set_cell сам игнорирует границу, а центры
@@ -1382,7 +1653,6 @@ static func _pick_locked_rooms(grid: Array[String], rooms: Array[Rect2i],
     # дальней комнатой — той же, где спавнится «>»)
     if vault.size.x > 0 and not (down.x >= 0 and vault.has_point(down)):
         candidates.append(vault)
-    var others: Array[Rect2i] = []
     for i in range(rooms.size()):
         var room := rooms[i]
         # стартовая комната (в ней лестница наверх), сокровищница
@@ -1394,20 +1664,27 @@ static func _pick_locked_rooms(grid: Array[String], rooms: Array[Rect2i],
         # этаж никогда не требует ключа
         if down.x >= 0 and room.has_point(down):
             continue
-        others.append(room)
-    while candidates.size() < want and not others.is_empty():
-        var idx := randi() % others.size()
-        candidates.append(others[idx])
-        others.remove_at(idx)
+        candidates.append(room)
+    # ШАГ 54: перемешка ВСЕХ кандидатов и попытки, пока не наберётся
+    # want (или не кончатся комнаты) — минимум «2 запертые на этаже»
+    # больше не зависит от неудачных первых попыток
+    for i in range(candidates.size() - 1, 0, -1):
+        var j := randi() % (i + 1)
+        var tmp: Rect2i = candidates[i]
+        candidates[i] = candidates[j]
+        candidates[j] = tmp
     for room in candidates:
         if locked.size() >= want:
             break
-        _try_lock_room(grid, room, spawn, locked)
+        _try_lock_room(grid, room, spawn, locked, rooms)
     return locked
 
 ## Герметизировать одну комнату. false — откат, комната остаётся открытой.
+## ШАГ 52: rooms — все комнаты этажа (для гарантии «дверь только из
+## коридора»: наружная клетка не может лежать в чьём-то интерьере).
 static func _try_lock_room(grid: Array[String], room: Rect2i,
-        spawn: Vector2i, locked: Array[Dictionary]) -> bool:
+        spawn: Vector2i, locked: Array[Dictionary],
+        rooms: Array[Rect2i]) -> bool:
     # страховка: внутри комнаты лестницы/выход — не запираем никогда
     # (путь между этажами не должен зависеть от ключа)
     for y in range(room.position.y, room.end.y):
@@ -1425,8 +1702,10 @@ static func _try_lock_room(grid: Array[String], room: Rect2i,
                 or y == room.position.y or y == room.end.y - 1
             if edge:
                 _set_cell(grid, Vector2i(x, y), "#")
-    # 2. дверь: клетка кольца, у которой внутренний и внешний соседи — пол
-    var door := _door_spot(grid, room)
+    # 2. дверь: не-угловая клетка кольца на ЮЖНОЙ/ВОСТОЧНОЙ стороне
+    # (фасад виден из коридора — шаг 52), наружный сосед — коридор
+    # (пол вне всех комнат), достижимый от спавна
+    var door := _door_spot(grid, room, spawn, rooms)
     if door.x < 0:
         _restore_grid(grid, snapshot)
         return false
@@ -1443,12 +1722,23 @@ static func _try_lock_room(grid: Array[String], room: Rect2i,
     locked.append({"rect": room, "door": door})
     return true
 
-## Клетка кольца под дверь: внутренний сосед — пол комнаты, внешний —
-## достижимый коридор. Из кандидатов берётся самый дальний от центра.
-static func _door_spot(grid: Array[String], room: Rect2i) -> Vector2i:
-    var center := _room_center(room)
-    var best := Vector2i(-1, -1)
-    var best_d := -1.0
+## ШАГ 50 (работа над ошибками): клетка кольца под дверь.
+## ШАГ 52 («двери всегда между коридором и закрытой комнатой»):
+##   1) кандидат — НЕ-УГОЛОВАЯ клетка кольца ТОЛЬКО на южной или восточной
+##      стороне комнаты: в изометрии DIAMOND_DOWN видимые фасады блока
+##      смотрят вниз-экрана (Y+ на юг, X+ на восток). Дверь на северной/
+##      западной стороне висит на «крышке» стены — фасада из коридора не
+##      видно, дверь читается как «в никуда». Нормали: юг (0,-1),
+##      восток (-1,0) — панель лежит В ПЛОСКОСТИ стены и смотрит в коридор.
+##   2) наружный сосед (t-нормаль) — пол ВНЕ ВСЕХ комнат этажа: дверной
+##      проём выходит строго в КОРИДОР (полы вне прямоугольников комнат —
+##      только коридорная сеть), а не в интерьер соседнего помещения.
+##   3) наружная клетка достижима от спавна (BFS: дверь — стена): не
+##      «в никуда»/карман. Из валидных — случайная.
+static func _door_spot(grid: Array[String], room: Rect2i,
+        spawn: Vector2i, rooms: Array[Rect2i]) -> Vector2i:
+    var reach := _reachable(grid, spawn)
+    var valid: Array[Vector2i] = []
     for y in range(room.position.y, room.end.y):
         for x in range(room.position.x, room.end.x):
             var edge := x == room.position.x or x == room.end.x - 1 \
@@ -1458,27 +1748,61 @@ static func _door_spot(grid: Array[String], room: Rect2i) -> Vector2i:
             var t := Vector2i(x, y)
             if String(grid[t.y][t.x]) != "#":
                 continue
-            var inward := t + _toward_center(t, center)
-            var outward := t - _toward_center(t, center)
+            var n := _ring_normal(t, room)
+            if n == Vector2i.ZERO:
+                continue      # угол кольца — не дверь
+            # ШАГ 52: только южная (0,-1) и восточная (-1,0) стороны
+            if n != Vector2i(0, -1) and n != Vector2i(-1, 0):
+                continue
+            var inward: Vector2i = t + n
+            var outward: Vector2i = t - n
             if not _open_floor(grid, inward) or not _open_floor(grid, outward):
                 continue
-            var d := float(t.distance_squared_to(center))
-            if d > best_d:
-                best_d = d
-                best = t
-    return best
+            if _in_any_room(rooms, outward):
+                continue      # наружу — чужой интерьер: не коридор
+            if not reach.has(outward):
+                continue      # снаружи — недостижимый карман: не сюда
+            valid.append(t)
+    if valid.is_empty():
+        return Vector2i(-1, -1)
+    return valid[randi() % valid.size()]
 
-## Сосед клетки кольца в сторону центра комнаты (по доминирующей оси).
-static func _toward_center(t: Vector2i, center: Vector2i) -> Vector2i:
-    var dx := center.x - t.x
-    var dy := center.y - t.y
-    if absi(dx) >= absi(dy):
-        return Vector2i(1 if dx > 0 else -1, 0)
-    return Vector2i(0, 1 if dy > 0 else -1)
+## ШАГ 52: клетка внутри какой-нибудь прямоугольной комнаты этажа?
+## Полы ВНЕ комнат — это коридорная сеть (комнаты вырезаны, коридоры
+## прокладываются между центрами): «дверь выходит в коридор».
+static func _in_any_room(rooms: Array[Rect2i], t: Vector2i) -> bool:
+    for r in rooms:
+        if (r as Rect2i).has_point(t):
+            return true
+    return false
 
-## BFS от точки по всем не-твёрдым клеткам (двери «D» — стены).
-## Возвращает словарь-множество достигнутых тайлов.
-static func _reachable(grid: Array[String], start: Vector2i) -> Dictionary:
+## ШАГ 50: нормаль клетки кольца — по СТОРОНЕ, на которой она стоит
+## (внутрь комнаты). Вертикальная стена (x=край) → (±1,0); горизонтальная
+## (y=край) → (0,±1). Угол — Vector2i.ZERO (дверь не перпендикулярна
+## ни одной из стыкующихся стен).
+static func _ring_normal(t: Vector2i, room: Rect2i) -> Vector2i:
+    var on_left := t.x == room.position.x
+    var on_right := t.x == room.end.x - 1
+    var on_top := t.y == room.position.y
+    var on_bottom := t.y == room.end.y - 1
+    var horiz := on_left or on_right
+    var vert := on_top or on_bottom
+    if horiz and vert:
+        return Vector2i.ZERO
+    if on_left:
+        return Vector2i(1, 0)
+    if on_right:
+        return Vector2i(-1, 0)
+    if on_top:
+        return Vector2i(0, 1)
+    return Vector2i(0, -1)
+
+## BFS от точки по всем не-твёрдым клеткам. doors_open: клетка обычной
+## двери «d» считается ПРОХОДИМОЙ (дверь открывается бесплатно — за ней
+## валидная комната; так проверка сужения устья не рвёт связность).
+## Запертые «D» — всегда стены (ключ). Возвращает словарь-множество.
+static func _reachable(grid: Array[String], start: Vector2i,
+        doors_open := false) -> Dictionary:
     var seen := {}
     if start.x < 0 or start.y < 0 or start.x >= MAP_W or start.y >= MAP_H:
         return seen
@@ -1494,7 +1818,8 @@ static func _reachable(grid: Array[String], start: Vector2i) -> Dictionary:
                 continue
             if seen.has(nxt):
                 continue
-            if SOLID.contains(String(grid[nxt.y][nxt.x])):
+            var ch := String(grid[nxt.y][nxt.x])
+            if SOLID.contains(ch) and not (doors_open and ch == "d"):
                 continue
             seen[nxt] = true
             queue.append(nxt)
@@ -1502,10 +1827,11 @@ static func _reachable(grid: Array[String], start: Vector2i) -> Dictionary:
 
 ## Все открытые клетки ВНЕ excluded-комнат достижимы от входа?
 ## (гарантия: ни один сундук/враг/реквизит/лестница не окажется
-## отрезан герметизацией запертых комнат)
+## отрезан герметизацией запертых комнат). doors_open — «d» проходима
+## (обычные двери: за ними валидные комнаты, проверка связности сужения).
 static func _reachable_ok(grid: Array[String], spawn: Vector2i,
-        excluded: Array[Rect2i]) -> bool:
-    var reach := _reachable(grid, spawn)
+        excluded: Array[Rect2i], doors_open := false) -> bool:
+    var reach := _reachable(grid, spawn, doors_open)
     for y in range(1, MAP_H - 1):
         for x in range(1, MAP_W - 1):
             var t := Vector2i(x, y)
@@ -1521,6 +1847,157 @@ static func _reachable_ok(grid: Array[String], spawn: Vector2i,
             if not reach.has(t):
                 return false
     return true
+
+## ШАГ 50 (работа над ошибками: «двери — ТОЛЬКО в закрытые помещения»):
+## обычная (не запертая) дверь «d» = комната герметизируется КОЛЬЦОМ СТЕН,
+## единственный вход — дверь в кольце. Как у запертых комнат «D», но без
+## ключа. Дверь — не-угловая клетка кольца, нормаль ПЕРПЕНДИКУЛЯРНА стене;
+## за дверью — ЗАМКНУТОЕ помещение (комната), снаружи — достижимая зона.
+## Никаких дверей на «обрывках стен» посреди открытого пола и «в никуда».
+## Не закрываем: стартовую (там спавн), прихожую/зал босса (i<=1 на
+## босс-этаже), запертые «D», комнату с лестницами/выходом («<>X» — путь
+## между этажами не должен прятаться за дверью) и комнату, где уже стоит
+## чужая дверь. Порядок 4–7 на этаж (двери — атмосфера, не частокол).
+## Возвращает список {"rect": Rect2i, "door": Vector2i} (для спавна и тестов);
+## тайлы дверей добываются в generate_floor.
+static func _pick_plain_doors(grid: Array[String], rooms: Array[Rect2i],
+        spawn: Vector2i, _up: Vector2i, _down: Vector2i,
+        locked: Array[Dictionary], is_boss_floor: bool) -> Array[Dictionary]:
+        var out: Array[Dictionary] = []
+        var want := randi_range(4, 7) if not is_boss_floor else 3
+        var candidates: Array[Rect2i] = []
+        for i in range(rooms.size()):
+                var room := rooms[i]
+                if room == rooms[0] or (is_boss_floor and i <= 1):
+                        continue          # стартовая комната и зал/прихожая
+                if _room_locked(locked, room):
+                        continue          # у запертых своя дверь «D»
+                var special := false
+                for y in range(room.position.y, room.end.y):
+                        for x in range(room.position.x, room.end.x):
+                                var ch := String(grid[y][x])
+                                if ch == "<" or ch == ">" or ch == "X" \
+                                                or ch == "D" or ch == "d":
+                                        special = true
+                if special:
+                        continue          # лестница/выход/чужая дверь внутри
+                candidates.append(room)
+        for i in range(candidates.size() - 1, 0, -1):
+                var j := randi() % (i + 1)
+                var tmp: Rect2i = candidates[i]
+                candidates[i] = candidates[j]
+                candidates[j] = tmp
+        for room in candidates:
+                if out.size() >= want:
+                        break
+                var door := _try_plain_room(grid, room, spawn, locked, rooms)
+                if door.x >= 0:
+                        out.append({"rect": room, "door": door})
+        return out
+
+## ШАГ 50: герметизировать комнату под обычную дверь «d» (как
+## _try_lock_room, но дверь без ключа). Возвращает тайл двери или (-1,-1)
+## при откате: комната остаётся открытой. Откаты: на краю комнаты чужая
+## «D»/«d» (кольцо не должно рвать их), внешняя зона недостижима от
+## спавна (BFS сквозь открытые «d» — двери бесплатные, софтлока нет),
+## интерьер не связен от двери (колонны декора делят комнату).
+## ШАГ 52: дверь — только южная/восточная сторона, наружу — коридор.
+static func _try_plain_room(grid: Array[String], room: Rect2i,
+        spawn: Vector2i, locked: Array[Dictionary],
+        rooms: Array[Rect2i]) -> Vector2i:
+        var snapshot: Array[String] = []
+        snapshot.append_array(grid)
+        # 1. кольцо границы комнаты становится стеной
+        for y in range(room.position.y, room.end.y):
+                for x in range(room.position.x, room.end.x):
+                        var edge := x == room.position.x or x == room.end.x - 1 \
+                                or y == room.position.y or y == room.end.y - 1
+                        if edge:
+                                var ch := String(grid[y][x])
+                                if ch == "D" or ch == "d":
+                                        _restore_grid(grid, snapshot)
+                                        return Vector2i(-1, -1)
+                                _set_cell(grid, Vector2i(x, y), "#")
+        # 2. дверь: не-угловая клетка кольца на ЮЖНОЙ/ВОСТОЧНОЙ стороне
+        # (шаг 52: фасад виден из коридора); наружный сосед — коридор
+        # (пол вне всех комнат), достижимый от спавна («d» в BFS открыты)
+        var reach := _reachable(grid, spawn, true)
+        var door := _door_spot_in_reach(grid, room, reach, rooms)
+        if door.x < 0:
+                _restore_grid(grid, snapshot)
+                return Vector2i(-1, -1)
+        _set_cell(grid, door, "d")
+        # 3. внешний мир достижим (запертые «D» и эта комната исключены;
+        # обычные «d» — открыты в BFS: бесплатные, софтлока нет)
+        var excluded: Array[Rect2i] = []
+        for L in locked:
+                excluded.append(L["rect"] as Rect2i)
+        excluded.append(room)
+        if not _reachable_ok(grid, spawn, excluded, true):
+                _restore_grid(grid, snapshot)
+                return Vector2i(-1, -1)
+        # 4. интерьер связен от двери (колонны не делят комнату пополам)
+        var inward := door + _ring_normal(door, room)
+        if not _interior_connected(grid, room, inward):
+                _restore_grid(grid, snapshot)
+                return Vector2i(-1, -1)
+        return door
+
+## Дверь в кольце комнаты по готовой карте достижимости снаружи
+## (reach уже посчитан, «d» в нём — открыты). Кандидаты — как у
+## _door_spot (шаг 52): не-угловые клетки ТОЛЬКО южной/восточной
+## стороны, внутренний и внешний соседи — открытые полы, внешний —
+## коридор (вне всех комнат) и в reach. Случайный выбор.
+static func _door_spot_in_reach(grid: Array[String], room: Rect2i,
+        reach: Dictionary, rooms: Array[Rect2i]) -> Vector2i:
+        var valid: Array[Vector2i] = []
+        for y in range(room.position.y, room.end.y):
+                for x in range(room.position.x, room.end.x):
+                        var edge := x == room.position.x or x == room.end.x - 1 \
+                                or y == room.position.y or y == room.end.y - 1
+                        if not edge:
+                                continue
+                        var t := Vector2i(x, y)
+                        if String(grid[t.y][t.x]) != "#":
+                                continue
+                        var n := _ring_normal(t, room)
+                        if n == Vector2i.ZERO:
+                                continue      # угол кольца — не дверь
+                        # шаг 52: только южная (0,-1) и восточная (-1,0) стороны
+                        if n != Vector2i(0, -1) and n != Vector2i(-1, 0):
+                                continue
+                        var inward: Vector2i = t + n
+                        var outward: Vector2i = t - n
+                        if not _open_floor(grid, inward) \
+                                        or not _open_floor(grid, outward):
+                                continue
+                        if _in_any_room(rooms, outward):
+                                continue      # наружу — чужой интерьер
+                        if not reach.has(outward):
+                                continue      # снаружи недостижимо: не сюда
+                        valid.append(t)
+        if valid.is_empty():
+                return Vector2i(-1, -1)
+        return valid[randi() % valid.size()]
+
+## Весь интерьер комнаты достижим от клетки inward БЕЗ выхода за дверь
+## (дверь — стена в BFS): комната связна, а не куски за колоннами.
+## Требуем минимум клеток (>= 4): карман из пары клеток — не помещение,
+## закрывать его дверью незачем.
+static func _interior_connected(grid: Array[String], room: Rect2i,
+        inward: Vector2i) -> bool:
+        var seen := _reachable(grid, inward)
+        var interior := 0
+        for y in range(room.position.y + 1, room.end.y - 1):
+                for x in range(room.position.x + 1, room.end.x - 1):
+                        var ch := String(grid[y][x])
+                        if SOLID.contains(ch) or ch == "<" or ch == ">" \
+                                        or ch == "X" or ch == "D" or ch == "d":
+                                continue
+                        interior += 1
+                        if not seen.has(Vector2i(x, y)):
+                                return false
+        return interior >= 4
 
 ## Заперта ли комната (по списку из _pick_locked_rooms).
 static func _room_locked(locked: Array[Dictionary], room: Rect2i) -> bool:

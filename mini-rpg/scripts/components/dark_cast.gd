@@ -12,6 +12,11 @@
 ##   host._tile_is_solid(pos)      — стены;
 ##   FoeFx.apply_effect            — эффекты оружия (яд/горение/страх...).
 ## Мана, кулдаун и подсказки — на стороне сцены (F-атака за ману).
+##
+## ШАГ 48: луч стартует ИЗ ТОЧКИ ВЫХОДА заклинания (посох/кисть —
+## host._weapon_muzzle), а направление пересчитывается от этой фактической
+## точки к точке КУРСОРА (aim_pt): визуальная линия, хитбокс и направление
+## урона совпадают; луч не выходит из центра тела.
 class_name DarkCast
 extends RefCounted
 
@@ -29,14 +34,24 @@ static func color_of(info: Dictionary, fallback: Color) -> Color:
         return Color(float(c[0]), float(c[1]), float(c[2]))
     return fallback
 
+## Точка выхода заклинания (посох/кисть героя). Сцены без куклы/муззла —
+## центр груди (прежняя семантика).
+static func muzzle_of(host, dir: Vector2) -> Vector2:
+    var from: Vector2 = (host.player as Node2D).position + Vector2(0, -12)
+    if host.has_method("_weapon_muzzle"):
+        from = host._weapon_muzzle(dir)
+    return from
+
 ## Выполнить F-атаку оружием. info — Game.f_attack_info(); dir — направление
-## взгляда героя. Возвращает число поражённых целей (для подсказок сцены).
-static func fire_attack(host, dir: Vector2, info: Dictionary) -> int:
+## взгляда героя; aim_pt — мировая ТОЧКА прицела (курсор). Возвращает число
+## поражённых целей (для подсказок сцены).
+static func fire_attack(host, dir: Vector2, info: Dictionary,
+        aim_pt: Vector2 = Vector2.INF) -> int:
     if info.is_empty() or host.player == null:
         return 0
     match String(info.get("kind", "bolt")):
         "beam":
-            return fire_beam(host, dir, info)
+            return fire_beam(host, dir, info, aim_pt)
         "nova":
             return fire_nova(host, info)
         _:
@@ -68,16 +83,23 @@ static func fire_bolt(host, dir: Vector2, info: Dictionary) -> int:
     return 0   # цели считает StrikeFx.update_bolts по ходу полёта
 
 ## --- beam: мгновенный луч, бьёт всех на линии --------------------------
-static func fire_beam(host, dir: Vector2, info: Dictionary) -> int:
+## ШАГ 48: старт — ИЗ ПОСОХА/КИСТИ (muzzle_of), направление — от фактической
+## точки выхода к ТОЧКЕ КУРСОРА (aim_pt); если точка недоступна (тест без
+## мыши) — прежний dir. Линия, хитбокс и направление урона — один вектор.
+static func fire_beam(host, dir: Vector2, info: Dictionary,
+        aim_pt: Vector2 = Vector2.INF) -> int:
     var parent := fx_of(host)
     var color := color_of(info, Color(0.55, 0.85, 0.95))
-    var from: Vector2 = (host.player as Node2D).position + Vector2(0, -12)
+    var from: Vector2 = muzzle_of(host, dir)
+    if aim_pt.is_finite() and aim_pt.distance_to(from) > 4.0:
+        dir = (aim_pt - from).normalized()
     var range_px := float(info.get("range_px", 180.0))
     var damage := maxi(1, int(info.get("damage", 1)))
     var effect := String(info.get("effect", ""))
     var effect_sec := float(info.get("effect_sec", 0.0))
     var size := maxf(1.4, float(info.get("size", 1.4)))
-    # шаг по линии: стены гасят луч, врагов собираем без повторов
+    # шаг по линии: стены гасят луч, врагов собираем без повторов;
+    # сэмплы начинаются от точки выхода (посоха) — оттуда же рисуется луч
     var step := 6.0
     var end_pos := from + dir * range_px
     var hit: Array = []

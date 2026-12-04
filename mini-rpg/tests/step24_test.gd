@@ -5,6 +5,8 @@
 ## Запуск: godot --headless --path . res://tests/step24_test.tscn
 extends Node
 
+const DungeonScript := preload("res://scenes/dungeon/dungeon.gd")
+
 var failed := 0
 
 func check(name: String, condition: bool) -> void:
@@ -63,14 +65,16 @@ func _ready() -> void:
     var rect := panel.get_global_rect()
     # шаг 26 (ПК): низ диалога закреплён на bottom_reserve над консолью HUD —
     # граница считается от ФАКТИЧЕСКОЙ высоты вьюпорта, а не от мобильных 640 px.
+    # шаг 44: UI_BAR_H = 90 (панель HUD ниже) — резерв = UI_BAR_H + 8 = 98.
     var view_h: float = get_viewport().get_visible_rect().size.y
-    var bottom_limit: float = view_h - 120.0 + 0.5
+    var reserve: float = DungeonScript.UI_BAR_H + 8.0
+    var bottom_limit: float = view_h - reserve + 0.5
     check("диалог открылся", dlg.visible)
     check("панель диалога не выше PANEL_MAX_H (460)", panel.size.y <= 460.5)
-    check("панель не уехала за нижний край (низ = экран-120)", \
+    check("панель не уехала за нижний край (низ = экран-резерв HUD)", \
         rect.end.y <= bottom_limit)
-    check("offset_bottom канонический (-120)", \
-        absf(panel.offset_bottom - (-120.0)) < 0.5)
+    check("offset_bottom канонический (-резерв HUD)", \
+        absf(panel.offset_bottom - (-reserve)) < 0.5)
     # листаем все реплики: геометрия честная на каждой
     var geo_ok := true
     for i in range(10):
@@ -79,7 +83,7 @@ func _ready() -> void:
         var r := panel.get_global_rect()
         if r.end.y > bottom_limit or panel.size.y > 460.5:
             geo_ok = false
-        if panel.offset_bottom != -120.0:
+        if absf(panel.offset_bottom - (-reserve)) > 0.5:
             geo_ok = false
         dlg._advance()
         await get_tree().process_frame

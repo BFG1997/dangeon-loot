@@ -82,8 +82,8 @@ func _ready() -> void:
                 and int(foe["dmg"]) > int((foe["def"] as Dictionary)["damage"]))
     check("на этаже есть элитный чемпион (хранитель)", elite_found)
     check("HUD показывает уровень 1/4", String(dungeon._hud_floor.text) \
-        .contains("ур. 1/4"))
-    check("HUD считает врагов", String(dungeon._hud_floor.text).contains("врагов"))
+        .contains("1/4"))
+    check("HUD считает врагов", String(dungeon._hud_floor.text).contains("Враги"))
 
     # --- шаг 15/19/42: сундуки на этаже (рассыпанные 9–14 + сокровищница/
     # зал + запертые комнаты — до 20), сокровищница, реквизит ---
@@ -504,6 +504,9 @@ func _ready() -> void:
             var boss_t: Vector2i = fl["boss_tile"]
             var seen := {start: true}
             var queue: Array[Vector2i] = [start]
+            # РАБОТА НАД ОШИБКАМИ (п.3/5): лестницы «<>» — ТВЁРДЫЕ клетки:
+            # BFS идёт по открытым полам, но лестницу рядом СЧИТАЕТ достижимой
+            # ЦЕЛЬЮ (вход на неё — клик/E, герой стоит на соседнем полу).
             while not queue.is_empty():
                 var cur: Vector2i = queue.pop_front()
                 for off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1),
@@ -514,9 +517,15 @@ func _ready() -> void:
                             or nxt.y >= DungeonBestiary.MAP_H - 1 \
                             or seen.has(nxt):
                         continue
-                    if not DungeonBestiary.SOLID.contains(String(g[nxt.y][nxt.x])):
+                    var ch48 := String(g[nxt.y][nxt.x])
+                    if ch48 == "d":
+                        seen[nxt] = true        # обычная дверь: открывается
+                        queue.append(nxt)        # бесплатно — путь есть
+                    elif not DungeonBestiary.SOLID.contains(ch48):
                         seen[nxt] = true
                         queue.append(nxt)
+                    elif ch48 == "<" or ch48 == ">":
+                        seen[nxt] = true   # цель-лестница: подошли вплотную
             if not seen.has(up_t):
                 conn_ok = false
             if down_t.x >= 0 and not seen.has(down_t):
@@ -559,7 +568,7 @@ func _ready() -> void:
             cult_pool_ok = false
     check("на 1-м этаже скита только послушники и фанатики", cult_pool_ok)
     check("HUD скита показывает имя и уровень", String(skit._hud_floor.text) \
-        .contains("Скит Пустоты") and String(skit._hud_floor.text).contains("ур. 1/4"))
+        .contains("Скит Пустоты") and String(skit._hud_floor.text).contains("1/4"))
     skit._goto_floor(2)
     await get_tree().process_frame
     await get_tree().process_frame

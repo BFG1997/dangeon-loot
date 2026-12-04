@@ -26,10 +26,12 @@ func _ready() -> void:
         "res://assets/tilesets/dungeon_tiles_iso_floor.png")
     var wall_tex: Texture2D = load(
         "res://assets/tilesets/dungeon_tiles_iso_wall.png")
-    check("атлас полов HD 256x416 (клетки 32x16)",
-        floor_tex.get_size() == Vector2(256, 416))
-    check("атлас стен HD 256x3360 (блоки 32x80, шаг 42)",
-        wall_tex.get_size() == Vector2(256, 3360))
+    # РАБОТА НАД ОШИБКАМИ (п.4): атлас полов расширен рядом 26 (дыра)
+    check("атлас полов HD 256x432 (клетки 32x16 + ряд дыры)",
+        floor_tex.get_size() == Vector2(256, 432))
+    # шаг 44: cutaway-ряды удвоили атлас стен (3360 → 6720)
+    check("атлас стен HD 256x6720 (блоки 32x80, шаг 42/44)",
+        wall_tex.get_size() == Vector2(256, 6720))
     var fimg := Image.new()
     fimg.load(ProjectSettings.globalize_path(
         "res://assets/tilesets/dungeon_tiles_iso_floor.png"))
@@ -136,10 +138,13 @@ func _ready() -> void:
             for off: Vector2i in dungeon.GHOST_OFFSETS:
                 var w := Vector2i(x, y) + off
                 if w.x < DungeonBestiary.MAP_W \
-                        and w.y < DungeonBestiary.MAP_H \
-                        and DungeonBestiary.SOLID.contains(
-                            String(dungeon._grid[w.y][w.x])):
-                    walls[w] = true
+                        and w.y < DungeonBestiary.MAP_H:
+                    # РАБОТА НАД ОШИБКАМИ (п.3/5): лестницы «<>» — ТВЁРДЫЕ,
+                    # но НЕ стены-блоки (призраком не гаснут) — не считаем
+                    var wch := String(dungeon._grid[w.y][w.x])
+                    if DungeonBestiary.SOLID.contains(wch) \
+                            and wch != "<" and wch != ">":
+                        walls[w] = true
             if not walls.is_empty():
                 spot = Vector2i(x, y)
                 expected = walls
@@ -153,12 +158,20 @@ func _ready() -> void:
         dungeon._update_wall_ghosts(true)
         var ghosted := 0
         for w: Vector2i in expected:
-            if dungeon._ghost_cells.has(w) \
-                    and ground.get_cell_alternative_tile(w) >= 1:
-                ghosted += 1
-        check("стены за героем стали призрачными (лестница, верхняя ступень)",
+            if dungeon._ghost_cells.has(w):
+                var alt: int = ground.get_cell_alternative_tile(w)
+                var coords_now: Vector2i = ground.get_cell_atlas_coords(w)
+                var coords0: Vector2i = dungeon._wall_cells.get(w,
+                        Vector2i(-1, -1))
+                # ШАГ 44: верхняя ступень — CUTAWAY (cut-копия координат,
+                # альтернатива 0); остальные — альфа-альтернатива >= 1
+                if alt >= 1 or (dungeon._wall_cut_off > 0 \
+                        and coords0.y >= 0 \
+                        and coords_now.y == coords0.y + dungeon._wall_cut_off):
+                    ghosted += 1
+        check("стены за героем гаснут (cutaway-срез или альфа-ступень)",
             ghosted == expected.size())
-        check("призрачные стены сохранили СВОИ координаты атласа",
+        check("призрачные стены — своя координата или её cut-копия",
             ghost_coords_kept(dungeon, ground, expected))
         # уходим далеко — стены возвращаются в непрозрачное состояние
         for y2 in range(2, DungeonBestiary.MAP_H - 2):
@@ -167,11 +180,13 @@ func _ready() -> void:
                 for off2: Vector2i in dungeon.GHOST_OFFSETS:
                     var w2 := Vector2i(x2, y2) + off2
                     if w2.x < DungeonBestiary.MAP_W \
-                            and w2.y < DungeonBestiary.MAP_H \
-                            and DungeonBestiary.SOLID.contains(
-                                String(dungeon._grid[w2.y][w2.x])):
-                        clear = false
-                        break
+                            and w2.y < DungeonBestiary.MAP_H:
+                        # лестницы «<>» — твёрдые, но НЕ блоки-стены
+                        var wch2 := String(dungeon._grid[w2.y][w2.x])
+                        if DungeonBestiary.SOLID.contains(wch2) \
+                                and wch2 != "<" and wch2 != ">":
+                            clear = false
+                            break
                 if clear and not DungeonBestiary.SOLID.contains(
                         String(dungeon._grid[y2][x2])):
                     far = Vector2i(x2, y2)
@@ -212,15 +227,42 @@ func _ready() -> void:
         door_ok = false   # на этаже нет дверей — проверяем только стенд
     else:
         var rec0: Dictionary = dungeon._doors[0]
+        # ШАГ 48: спрайт-окно 3D-двери появляется после калибровки слотов
+        # диорамы (rects_ready) — дожидаемся его перед замером альфы
         var spr0: Sprite2D = rec0["sprite"]
-        player.position = dungeon.iso_pos(Vector2(rec0["tile"] as Vector2i)) \
-            + Vector2(-8, -6)   # герой к северу от двери
-        dungeon._update_wall_ghosts(true)
-        var was := spr0.modulate.a < 0.9
-        if far.x >= 0:
-            player.position = dungeon.iso_pos(Vector2(far)) + Vector2(0, 2)
-        dungeon._update_wall_ghosts(true)
-        door_ok = was and spr0.modulate.a > 0.9
+        for k in range(60):
+            if spr0 != null and is_instance_valid(spr0):
+                break
+            await get_tree().physics_frame
+            spr0 = rec0["sprite"]
+        # РАБОТА НАД ОШИБКАМИ (п.1): устья сужены — герой становится на
+        # СВОБОДНОГО соседа двери (дверь-клетка входит в GHOST_OFFSETS
+        # от любой соседней клетки): ищем открытого соседа
+        var dtile: Vector2i = rec0["tile"]
+        var behind := Vector2i(-1, -1)
+        for cand in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 1),
+                Vector2i(1, 0), Vector2i(-1, -1), Vector2i(1, -1),
+                Vector2i(-1, 1), Vector2i(1, 1)]:
+            var c: Vector2i = dtile + cand
+            if c.x < 1 or c.y < 1 or c.x >= DungeonBestiary.MAP_W - 1 \
+                    or c.y >= DungeonBestiary.MAP_H - 1:
+                continue
+            if not DungeonBestiary.SOLID.contains(
+                    String(dungeon._grid[c.y][c.x])):
+                behind = c
+                break
+        if spr0 != null and is_instance_valid(spr0) and behind.x >= 1:
+            player.position = dungeon.iso_pos(Vector2(behind)) \
+                    + Vector2(0, 2)
+            player.velocity = Vector2.ZERO
+            dungeon._update_wall_ghosts(true)
+            var was := spr0.modulate.a < 0.9
+            if far.x >= 0:
+                player.position = dungeon.iso_pos(Vector2(far)) + Vector2(0, 2)
+            dungeon._update_wall_ghosts(true)
+            door_ok = was and spr0.modulate.a > 0.9
+        else:
+            door_ok = false
     check("дверь гаснет за героем и возвращает альфу", door_ok)
 
     # ================= 4. коллизия не страдает =================
@@ -275,8 +317,12 @@ func _ready() -> void:
 
 func ghost_coords_kept(dungeon: Node2D, ground: TileMapLayer,
         walls: Dictionary) -> bool:
+    # ШАГ 44 (cutaway): гаснущая стена — ЛИБО исходная координата
+    # (альфа-ступени), ЛИБО её cut-копия из второй половины атласа
     for w: Vector2i in walls:
         var coords: Vector2i = dungeon._wall_cells.get(w, Vector2i(-1, -1))
-        if ground.get_cell_atlas_coords(w) != coords:
+        var now: Vector2i = ground.get_cell_atlas_coords(w)
+        if now != coords \
+                and now != Vector2i(coords.x, coords.y + dungeon._wall_cut_off):
             return false
     return true

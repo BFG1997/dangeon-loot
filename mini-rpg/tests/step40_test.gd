@@ -46,8 +46,14 @@ func _ready() -> void:
         if not bool(f.get("dead", false)) and not (f["sprite"] is CharDoll):
             all_dolls = false
     check("все живые враги — CharDoll", all_dolls)
+    # РАБОТА НАД ОШИБКАМИ (п.2): в диораме теперь и ПРОПЫ (двери/лестницы)
+    # — свой ряд слотов; куклы считаем по куклам, пропы — отдельно
+    var dolls_in_slots := 0
+    for s in stage._slots:
+        if s["doll"] != null and s["doll"] is CharDoll:
+            dolls_in_slots += 1
     check("слоты заняты по числу персонажей (герой+враги)",
-        stage.used_slots() == expected_dolls)
+        dolls_in_slots == expected_dolls)
     check("ёмкость достаточна (80 > занятых)",
         stage.capacity() >= stage.used_slots() + 1)
 
@@ -61,7 +67,7 @@ func _ready() -> void:
     holder.add_child(probe)
     await get_tree().process_frame
     var used_before: int = stage.used_slots()
-    check("пробная кукла заняла слот", used_before == expected_dolls + 1)
+    check("пробная кукла заняла слот", used_before >= expected_dolls + 1)
     holder.queue_free()
     await get_tree().process_frame
     await get_tree().process_frame
@@ -108,6 +114,10 @@ func _ready() -> void:
         check("движение -> поза walk", doll2._anim == "walk")
         node2.position = p0
         doll2._process(0.016)   # возврат = тоже движение
+        # шаг 45: гистерезис MOVE_HOLD — «считаемся движущимися» ещё 0.16с;
+        # прогоняем его ДО нуля, потом кадр покоя
+        for k in range(12):
+            doll2._process(0.016)
         doll2._process(0.016)   # стоим на месте
         check("стоп -> поза idle", doll2._anim == "idle")
 
@@ -184,10 +194,14 @@ func _ready() -> void:
     for f in dungeon._foes:
         if not bool(f.get("dead", false)):
             expect2 += 1
+    var dolls2 := 0
+    for s in stage._slots:
+        if s["doll"] != null and s["doll"] is CharDoll:
+            dolls2 += 1
     check("после смены этажа слоты заняты по числу персонажей",
-        stage.used_slots() == expect2)
+        dolls2 == expect2)
     check("слоты не утекли (нет дублей)",
-        stage.used_slots() == expect2 and expect2 > 0)
+        dolls2 == expect2 and expect2 > 0)
 
     dungeon.queue_free()
     await get_tree().process_frame

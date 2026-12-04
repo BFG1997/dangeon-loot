@@ -14,6 +14,13 @@ extends Node2D
 ## Высота «стандартной» модели в юнитах диорамы (текстурные пиксели:
 ## MODEL_H * DollStage.PX_PER_UNIT).
 const MODEL_H := 1.3
+## ШАГ 45: сколько секунд «считаемся движущимися» после последнего сдвига
+## (гистерезис walk/idle — тики _process бывают чаще кадров физики).
+const MOVE_HOLD := 0.16
+## ШАГ 45: порог «движется», px/с: герой (95, щит ~47) и все враги
+## (44-85, возвращение домой 0.6x) — выше; покой — ноль. Прежний
+## «путь за тик» мерцал при тиках _process чаще физики (144 Гц).
+const MOVE_SPEED_MIN := 18.0
 ## Подсказка 2D-мира: локальная высота головы куклы в пикселях (для
 ## глаз боссов/эффектов), пересчитывается при сборке модели.
 var head_px := -24.0
@@ -42,12 +49,20 @@ var _phase := 0.0                 # фаза цикла ходьбы
 var _yaw := 0.0                   # текущий разворот модели
 var _yaw_to := 0.0                # целевой разворот
 var _last_pos := Vector2.INF
+var _moving_t := 0.0            # шаг 45: «двигался недавно» — гистерезис
+                                # walk/idle (тики _process чаще физики)
 var _weapon_glow: StandardMaterial3D = null
 var _speed_hint := 1.0            # масштаб частоты шагов (боссам медленнее)
 var _visual_frame_h := 32.0       # высота кадра листа (для масштаба)
 var _aiming := false              # шаг 41: режим «смотреть за курсором» —
                                    # движение не перебивает направление взгляда
 var _weapon_kind := ""            # шаг 41: визуальное оружие в руке (экип)
+var _weapon_accent := Color(0.8, 0.25, 0.2)   # шаг 48: акцент оружия
+var _weapon_quality := ""         # шаг 48: качество (серое/зелёное/золото/фиолет)
+var _two_handed := false          # шаг 48: двуручное — левая рука «на рукояти»
+var _garment_kind := ""           # шаг 48: визуальное одеяние (броня/роба)
+var _garment_main := Color(0.45, 0.45, 0.5)   # шаг 48: основной цвет одеяния
+var _garment_trim := Color(0.3, 0.3, 0.35)     # шаг 48: отделка одеяния
 var _last_style: Dictionary = {}   # стиль последней сборки (для перевешивания оружия)
 var _attack_speed := 1.0           # шаг 41: темп анимаций удара = темпу атак
 
@@ -60,7 +75,7 @@ const ATTACK_ACTIVE_AT := 0.15
 static func make_visual(host, sheet: String, frame_w: int, frame_h: int,
         mult: float, extra: Dictionary = {}) -> CanvasItem:
     var stage: DollStage = host.get("_doll_stage")
-    if stage == null or stage.used_slots() >= stage.capacity():
+    if stage == null or stage.doll_slots_left() <= 0:
         return null
     var doll := CharDoll.new()
     doll._host = host
@@ -141,22 +156,34 @@ func _process(delta: float) -> void:
     if _anim == "attack" or _anim == "shoot" or _anim == "cast":
         rate = _attack_speed
     _anim_t += delta * rate
-    # авто-поза: перемещение самой куклы = движение персонажа
+    # авто-поза: перемещение самой куклы = движение персонажа.
+    # ШАГ 45: критерий — СКОРОСТЬ (px/с), а не путь за тик: _process может
+    # тикать ЧАЩЕ физики (headless/144 Гц) — между кадров физики шаг 0,
+    # и старый порог 0.4 px за тик мерцал walk/idle. Порог 40 px/с +
+    # гистерезис 0.16 с: остановка удерживается дольше одного тика.
     if _last_pos.is_finite():
         var step := global_position - _last_pos
-        if step.length() > 0.4:
+        var dt := maxf(delta, 1.0 / 240.0)
+        var speed := step.length() / dt
+        if speed > MOVE_SPEED_MIN:
+            _moving_t = MOVE_HOLD
             _last_pos = global_position
-            if _anim == "idle":
-                _set_anim("walk")
             # шаг 41: в режиме прицеливания взгляд держится за курсором —
             # WASD не перебивает направление (герой может идти спиной/боком)
             if not _aiming:
                 _yaw_to = _yaw_for_dir(step)
             _phase += delta * 9.0 * _speed_hint
         else:
+            _moving_t = maxf(0.0, _moving_t - delta)
             _last_pos = global_position
-            if _anim == "walk":
-                _set_anim("idle")
+    else:
+        _moving_t = 0.0
+    if _moving_t > 0.0:
+        if _anim == "idle":
+            _set_anim("walk")
+    else:
+        if _anim == "walk":
+            _set_anim("idle")
     _advance_facing(delta)
     _pose(delta)
 
@@ -186,11 +213,18 @@ func set_aiming(on: bool) -> void:
 ## Шаг 41: показываемое в руке оружие (класс из Game.strike_weapon_class).
 ## "none"/"" — кулаки: модели оружия нет. Модель оружия перевешивается
 ## на руку с сохранением всех характеристик предмета (визуал только).
-func equip_weapon(kind: String) -> void:
+## ШАГ 48: акцентный цвет — поковка/оковка предмета (ItemDB), quality —
+## серое/зелёное/золотое/фиолетовое подкрашивание отделки и свечение.
+func equip_weapon(kind: String, accent: Color = Color(0.8, 0.25, 0.2),
+        quality: String = "") -> void:
     var k := kind if kind != "" else "none"
-    if k == _weapon_kind:
+    if k == _weapon_kind and accent == _weapon_accent and quality == _weapon_quality:
         return
     _weapon_kind = k
+    _weapon_accent = accent
+    _weapon_quality = quality
+    _two_handed = k in ["greatsword", "great_axe", "warhammer", "spear",
+        "polearm", "staff", "scythe"]
     _rebuild_weapon()
 
 ## Шаг 41: темп анимаций удара = фактическому темпу атак (кулдауну).
@@ -200,6 +234,37 @@ func set_attack_rate(cooldown: float) -> void:
 ## Текущий класс показываемого оружия.
 func weapon_kind() -> String:
     return _weapon_kind
+
+## ШАГ 48: показываемое одеяние на теле (броня/роба из экипа героя).
+## "none"/"" — без накладок. kind: padded/leather/chain/scale/plate/
+## brigandine/dragon/cloak/carapace/robe. Перевешивается при смене экипа;
+## характеристики предмета не меняются — только внешний вид.
+func equip_garment(kind: String, main: Color = Color(0.45, 0.45, 0.5),
+        trim: Color = Color(0.3, 0.3, 0.35)) -> void:
+    var k := kind if kind != "" else "none"
+    if k == _garment_kind and main == _garment_main and trim == _garment_trim:
+        return
+    _garment_kind = k
+    _garment_main = main
+    _garment_trim = trim
+    _rebuild_garment()
+
+## Текущий визуальный класс одеяния.
+func garment_kind() -> String:
+    return _garment_kind
+
+func _rebuild_garment() -> void:
+    if _parts.has("garment_holder"):
+        var old: Node3D = _parts["garment_holder"]
+        _parts.erase("garment_holder")
+        if old != null and is_instance_valid(old):
+            old.queue_free()
+    var torso: Node3D = _parts.get("torso")
+    if torso == null or not is_instance_valid(torso):
+        return            # звери/змеи — одеяния не носят
+    if _garment_kind == "" or _garment_kind == "none":
+        return
+    _attach_garment(torso, _garment_kind, _garment_main, _garment_trim)
 
 func _rebuild_weapon() -> void:
     var arm_r: Node3D = _parts.get("arm_r")
@@ -213,8 +278,32 @@ func _rebuild_weapon() -> void:
             old.queue_free()
     if _weapon_kind == "" or _weapon_kind == "none":
         return
-    var accent: Color = _last_style.get("accent", Color(0.8, 0.25, 0.2))
-    _attach_weapon(arm_r, _weapon_kind, accent)
+    var accent: Color = _quality_accent(_weapon_accent, _weapon_quality)
+    _attach_weapon(arm_r, _weapon_kind, accent, _weapon_quality)
+
+## Отделка/свечение по качеству предмета: серое — без подкраски,
+## зелёное/золотое/фиолетовое — подмешиваем цвет качества к акцентам
+## и подкрашиваем эмыссию (золото/фиолет заметно светятся).
+const QUALITY_TINT := {
+    "green": Color(0.30, 0.69, 0.31),
+    "gold": Color(1.00, 0.84, 0.00),
+    "violet": Color(0.70, 0.53, 1.00),
+}
+
+func _quality_accent(base: Color, quality: String) -> Color:
+    if quality.is_empty() or quality == "gray":
+        return base
+    var q: Color = QUALITY_TINT.get(quality, base)
+    return base.lerp(q, 0.45)
+
+func _quality_glow(quality: String) -> float:
+    if quality == "gold":
+        return 1.6
+    if quality == "violet":
+        return 2.4
+    if quality == "green":
+        return 1.0
+    return 0.0
 
 ## Смещение точки срабатывания снаряда/магии относительно узла куклы
 ## (примерно кисть руки с оружием) — в мировых пикселях 2D-сцены.
@@ -365,8 +454,11 @@ func _pose_humanoid() -> void:
             var s := sin(t * 2.1)
             root.position.y = absf(sin(t * 1.05)) * 0.015
             if arm_l != null:
-                arm_l.rotation.x = sin(t * 2.1) * 0.07
-                arm_l.rotation.z = 0.10 + sin(t * 1.3) * 0.03
+                # шаг 48: двуручное оружие — левая рука «держит рукоять»:
+                # амплитуды гасим, локоть чуть внутрь к оружию
+                var l_f := 0.35 if _two_handed else 1.0
+                arm_l.rotation.x = sin(t * 2.1) * 0.07 * l_f
+                arm_l.rotation.z = (0.10 + sin(t * 1.3) * 0.03) * l_f
             if arm_r != null:
                 arm_r.rotation.x = -sin(t * 2.1) * 0.07
                 arm_r.rotation.z = -0.10 - sin(t * 1.1) * 0.03
@@ -380,8 +472,9 @@ func _pose_humanoid() -> void:
             if leg_r != null:
                 leg_r.rotation.x = sin(ph + PI) * 0.55
             if arm_l != null:
-                arm_l.rotation.x = sin(ph + PI) * 0.45
-                arm_l.rotation.z = 0.08
+                var l_w := 0.3 if _two_handed else 1.0
+                arm_l.rotation.x = sin(ph + PI) * 0.45 * l_w
+                arm_l.rotation.z = 0.08 * l_w
             if arm_r != null:
                 arm_r.rotation.x = sin(ph) * 0.45
                 arm_r.rotation.z = -0.08
@@ -419,7 +512,8 @@ func _pose_humanoid() -> void:
                 arm_r.rotation.x = clampf(k2, -1.6, 0.6)
                 arm_r.rotation.z = -0.06
             if arm_l != null:
-                arm_l.rotation.x = clampf(k2, -1.2, 0.4) * 0.25
+                arm_l.rotation.x = clampf(k2, -1.2, 0.4) * 0.25 \
+                        * (0.3 if _two_handed else 1.0)
             if torso != null:
                 torso.rotation.x = clampf(-k2, -0.35, 0.35) * 0.22
             if _weapon_glow != null:
@@ -432,7 +526,10 @@ func _pose_humanoid() -> void:
         "cast":
             var raise_t := minf(1.0, t / 0.2)
             if arm_l != null:
-                arm_l.rotation.x = -1.2 * raise_t
+                # посох держат двумя: левая рука поддерживает древко
+                arm_l.rotation.x = (-1.2 if _two_handed else -1.2) * raise_t
+                if _two_handed:
+                    arm_l.rotation.z = 0.22
             if arm_r != null:
                 arm_r.rotation.x = -1.35 * raise_t
             if _weapon_glow != null:
@@ -619,11 +716,17 @@ func _build_model(sheet: String, frame_w: float, frame_h: float) -> void:
     head_px = -float(style.get("head_h", 26.0)) * \
             (_visual_frame_h / 32.0)
     # шаг 41: после пересборки (оборотень) — вернуть экипированное оружие:
-    # стиль модели меняется, а оружие в руках — от текущего экипа героя
+    # стиль модели меняется, а оружие в руках — от текущего экипа героя.
+    # ШАГ 48: акцент/качество — от предмета; и одеяние перевешивается тоже
     if _weapon_kind != "" and _weapon_kind != "none" \
             and _parts.has("arm_r"):
         _attach_weapon(_parts["arm_r"], _weapon_kind,
-                style.get("accent", Color(0.8, 0.25, 0.2)))
+                _quality_accent(_weapon_accent, _weapon_quality),
+                _weapon_quality)
+    if _garment_kind != "" and _garment_kind != "none" \
+            and _parts.has("torso"):
+        _attach_garment(_parts["torso"], _garment_kind,
+                _garment_main, _garment_trim)
 
 ## Пропорции (в юнитах, рост модели ~MODEL_H):
 ##   hips 0.42 | торс 0.55 | голова 0.33 в диаметре
@@ -764,7 +867,8 @@ func _mat_blade() -> StandardMaterial3D:
     m.emission_energy_multiplier = 1.3
     return m
 
-func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color) -> void:
+func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color,
+        quality := "") -> void:
     var holder := Node3D.new()
     holder.name = "WeaponHolder"
     # шаг 41: оружие вынесено ВПЕРЁД и ВВЕРХ от кисти — крупные читаемые
@@ -773,6 +877,13 @@ func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color) -> void:
     holder.position = Vector3(0.0, -0.20, 0.18)
     arm_r.add_child(holder)
     _parts["weapon_holder"] = holder    # шаг 41: снимается equip_weapon("none")
+    # шаг 48: металл подкрашивается акцентом предмета, золото/фиолет — светится
+    var metal := _mat_metal(accent)
+    var glow := _quality_glow(quality)
+    if glow > 0.0:
+        metal.emission_enabled = true
+        metal.emission = accent
+        metal.emission_energy_multiplier = 0.6 + glow
     match weapon:
         "sword":
             # шаг 41: клинок КРУГЛОГО сечения (цилиндр + конус-остриё) —
@@ -784,13 +895,44 @@ func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color) -> void:
             var tip := _prim_cone(0.062, 0.24, _mat_blade())
             tip.position = Vector3(0.0, 0.77, 0.0)
             holder.add_child(tip)
-            var guard := _prim_box(Vector3(0.30, 0.06, 0.09),
-                    _mat_metal(accent))
+            var guard := _prim_box(Vector3(0.30, 0.06, 0.09), metal)
             guard.position = Vector3(0.0, 0.05, 0.0)
             holder.add_child(guard)
-            var pommel := _prim_sphere(0.055, _mat_metal(accent))
+            var pommel := _prim_sphere(0.055, metal)
             pommel.position = Vector3(0.0, -0.05, 0.0)
             holder.add_child(pommel)
+        "greatsword":
+            # шаг 48: двуручник — длинный клинок с длинным хватом
+            var g_blade := _prim_cyl(0.07, 0.86, _mat_blade())
+            g_blade.position = Vector3(0.0, 0.44, 0.0)
+            holder.add_child(g_blade)
+            var g_tip := _prim_cone(0.07, 0.3, _mat_blade())
+            g_tip.position = Vector3(0.0, 1.02, 0.0)
+            holder.add_child(g_tip)
+            var g_guard := _prim_box(Vector3(0.38, 0.07, 0.11), metal)
+            g_guard.position = Vector3(0.0, 0.02, 0.0)
+            holder.add_child(g_guard)
+            var g_grip := _prim_cyl(0.03, 0.24, _mat(Color(0.3, 0.2, 0.14)))
+            g_grip.position = Vector3(0.0, -0.13, 0.0)
+            holder.add_child(g_grip)
+            var g_pommel := _prim_sphere(0.06, metal)
+            g_pommel.position = Vector3(0.0, -0.27, 0.0)
+            holder.add_child(g_pommel)
+        "dagger":
+            var blade := _prim_cyl(0.03, 0.3, _mat_blade())
+            blade.position = Vector3(0.0, 0.17, 0.0)
+            holder.add_child(blade)
+            var d_guard := _prim_box(Vector3(0.12, 0.04, 0.05), metal)
+            d_guard.position = Vector3(0.0, 0.02, 0.0)
+            holder.add_child(d_guard)
+        "needle":
+            # шаг 48: тонкая игла/булавка/гвоздь — длинный стержень
+            var needle := _prim_cyl(0.018, 0.5, _mat_blade())
+            needle.position = Vector3(0.0, 0.24, 0.0)
+            holder.add_child(needle)
+            var n_tip := _prim_cone(0.018, 0.1, _mat_blade())
+            n_tip.position = Vector3(0.0, 0.51, 0.0)
+            holder.add_child(n_tip)
         "axe":
             var handle := _prim_cyl(0.035, 0.66, _mat(
                     Color(0.45, 0.32, 0.2)))
@@ -798,10 +940,85 @@ func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color) -> void:
             holder.add_child(handle)
             # шаг 41: голова топора — толстая (глубина 0.09): читается и
             # в профиль, и анфас
-            var headw := _prim_box(Vector3(0.30, 0.24, 0.09),
-                    _mat_metal(Color(0.78, 0.8, 0.88)))
+            var headw := _prim_box(Vector3(0.30, 0.24, 0.09), metal)
             headw.position = Vector3(0.14, 0.52, 0.0)
             holder.add_child(headw)
+            var spike := _prim_cone(0.05, 0.14, metal)
+            spike.position = Vector3(-0.16, 0.52, 0.0)
+            spike.rotation.z = -PI / 2.0
+            holder.add_child(spike)
+        "great_axe":
+            # шаг 48: двуручная секира — два полумесяца на длинном древке
+            var ga_handle := _prim_cyl(0.04, 0.8, _mat(Color(0.4, 0.3, 0.2)))
+            ga_handle.position = Vector3(0.0, 0.32, 0.0)
+            holder.add_child(ga_handle)
+            for s in [-1.0, 1.0]:
+                var moon := _prim_box(Vector3(0.26, 0.3, 0.08), metal)
+                moon.position = Vector3(s * 0.15, 0.6, 0.0)
+                moon.rotation.z = s * 0.25
+                holder.add_child(moon)
+        "warhammer":
+            # шаг 48: боевой молот — гранёный боёк и шип
+            var wh_handle := _prim_cyl(0.038, 0.78, _mat(
+                    Color(0.35, 0.28, 0.22)))
+            wh_handle.position = Vector3(0.0, 0.32, 0.0)
+            holder.add_child(wh_handle)
+            var boec := _prim_box(Vector3(0.24, 0.2, 0.2), metal)
+            boec.position = Vector3(0.0, 0.72, 0.0)
+            holder.add_child(boec)
+            var wh_spike := _prim_cone(0.06, 0.2, metal)
+            wh_spike.position = Vector3(0.0, 0.92, 0.0)
+            holder.add_child(wh_spike)
+        "morningstar":
+            # шаг 48: моргенштерн — шар с шипами на коротком древке
+            var ms_handle := _prim_cyl(0.032, 0.6, _mat(Color(0.3, 0.25, 0.2)))
+            ms_handle.position = Vector3(0.0, 0.24, 0.0)
+            holder.add_child(ms_handle)
+            var ball := _prim_sphere(0.11, metal)
+            ball.position = Vector3(0.0, 0.62, 0.0)
+            holder.add_child(ball)
+            for i in range(8):
+                var ang := TAU * float(i) / 8.0
+                var thorn := _prim_cone(0.02, 0.1, metal)
+                thorn.position = Vector3(cos(ang) * 0.12, 0.62 + sin(ang) * 0.12, 0.0)
+                thorn.rotation.z = ang - PI / 2.0
+                holder.add_child(thorn)
+        "spear":
+            # шаг 48: копьё — длинный древок с листовидным остриём
+            var sp_shaft := _prim_cyl(0.025, 1.05, _mat(Color(0.42, 0.32, 0.2)))
+            sp_shaft.position = Vector3(0.0, 0.4, 0.0)
+            holder.add_child(sp_shaft)
+            var sp_tip := _prim_cone(0.045, 0.2, metal)
+            sp_tip.position = Vector3(0.0, 1.02, 0.0)
+            holder.add_child(sp_tip)
+            var sp_collar := _prim_cyl(0.035, 0.05, metal)
+            sp_collar.position = Vector3(0.0, 0.9, 0.0)
+            holder.add_child(sp_collar)
+        "polearm":
+            # шаг 48: глефа/гвизарма — изогнутый клинок на шесте
+            var po_shaft := _prim_cyl(0.028, 1.0, _mat(Color(0.4, 0.3, 0.2)))
+            po_shaft.position = Vector3(0.0, 0.38, 0.0)
+            holder.add_child(po_shaft)
+            var po_blade := _prim_box(Vector3(0.1, 0.34, 0.04), metal)
+            po_blade.position = Vector3(0.1, 0.88, 0.0)
+            po_blade.rotation.z = -0.5
+            holder.add_child(po_blade)
+            var po_hook := _prim_cone(0.03, 0.16, metal)
+            po_hook.position = Vector3(0.18, 0.78, 0.0)
+            po_hook.rotation.z = 0.7
+            holder.add_child(po_hook)
+        "flail":
+            # шаг 48: цеп — шар на цепочке
+            var fl_handle := _prim_cyl(0.03, 0.5, _mat(Color(0.3, 0.25, 0.2)))
+            fl_handle.position = Vector3(0.0, 0.2, 0.0)
+            holder.add_child(fl_handle)
+            for i in range(4):
+                var link := _prim_sphere(0.02, metal)
+                link.position = Vector3(0.0, 0.5 + 0.08 * float(i), 0.0)
+                holder.add_child(link)
+            var fl_ball := _prim_sphere(0.09, metal)
+            fl_ball.position = Vector3(0.0, 0.86, 0.0)
+            holder.add_child(fl_ball)
         "staff":
             # шаг 41: посох ДИАГОНАЛЬНЫЙ (опирается вперёд-в сторону) —
             # длиннее в кадре и не вылезает за верх слота
@@ -810,16 +1027,249 @@ func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color) -> void:
             stick.position = Vector3(0.0, 0.36, 0.0)
             holder.add_child(stick)
             holder.rotation.z = -0.5
-            var orb := _prim_sphere(0.09,
-                    _mat_em(accent.lightened(0.35)))
+            var orb := _prim_sphere(0.09, _mat_em(accent.lightened(0.35)))
             orb.position = Vector3(0.0, 0.5, 0.0)   # вершина древка
             stick.add_child(orb)
             _weapon_glow = orb.get_active_material(0) \
                     as StandardMaterial3D
-        "dagger":
-            var blade := _prim_cyl(0.03, 0.3, _mat_blade())
-            blade.position = Vector3(0.0, 0.17, 0.0)
-            holder.add_child(blade)
+        "wand":
+            # шаг 48: жезл/прут — короткий стержень со светящимся навершием
+            var wa_stick := _prim_cyl(0.026, 0.44, _mat(Color(0.38, 0.28, 0.2)))
+            wa_stick.position = Vector3(0.0, 0.18, 0.0)
+            holder.add_child(wa_stick)
+            var wa_tip := _prim_sphere(0.055, _mat_em(accent.lightened(0.3)))
+            wa_tip.position = Vector3(0.0, 0.44, 0.0)
+            holder.add_child(wa_tip)
+            _weapon_glow = wa_tip.get_active_material(0) \
+                    as StandardMaterial3D
+        "scepter":
+            # шаг 48: скипетр — короткое древко с короной-навершием
+            var sc_shaft := _prim_cyl(0.03, 0.5, metal)
+            sc_shaft.position = Vector3(0.0, 0.2, 0.0)
+            holder.add_child(sc_shaft)
+            var sc_crown := _prim_sphere(0.075, _mat_em(accent.lightened(0.4)))
+            sc_crown.position = Vector3(0.0, 0.5, 0.0)
+            holder.add_child(sc_crown)
+            for i in range(4):
+                var ray := _prim_cone(0.018, 0.1, metal)
+                var ang2 := PI * 0.5 * float(i)
+                ray.position = Vector3(cos(ang2) * 0.09, 0.5 + sin(ang2) * 0.09, 0.0)
+                ray.rotation.z = ang2 - PI / 2.0
+                holder.add_child(ray)
+            _weapon_glow = sc_crown.get_active_material(0) \
+                    as StandardMaterial3D
+        "orb":
+            # шаг 48: сфера/кристалл — парит в кисти над ладонью
+            var orb_ball := _prim_sphere(0.105, _mat_em(accent))
+            orb_ball.position = Vector3(0.0, 0.22, 0.03)
+            holder.add_child(orb_ball)
+            _weapon_glow = orb_ball.get_active_material(0) \
+                    as StandardMaterial3D
+            for i in range(3):
+                var ring := _prim_cyl(0.012, 0.16, metal)
+                ring.position = Vector3(0.0, 0.06 + 0.05 * float(i), 0.02)
+                ring.rotation.z = PI / 2.0 + 0.5 * float(i) - 0.5
+                holder.add_child(ring)
+        "chakram":
+            # шаг 48: чакрам — плоское кольцо с лезвийной кромкой
+            var ring_mesh := _prim_cyl(0.16, 0.035, metal)
+            ring_mesh.rotation.z = PI / 2.0
+            holder.add_child(ring_mesh)
+            var hub := _prim_sphere(0.045, _mat_em(accent.lightened(0.3)))
+            hub.position = Vector3(0.0, 0.1, 0.0)
+            holder.add_child(hub)
+        "scythe":
+            # шаг 48: коса — длинное древко с полумесяцем лезвия
+            var sc_handle := _prim_cyl(0.026, 0.9, _mat(Color(0.36, 0.28, 0.2)))
+            sc_handle.position = Vector3(0.0, 0.34, 0.0)
+            holder.add_child(sc_handle)
+            holder.rotation.z = -0.35
+            var sc_blade := _prim_box(Vector3(0.34, 0.07, 0.03), metal)
+            sc_blade.position = Vector3(0.2, 0.74, 0.0)
+            sc_blade.rotation.z = -0.35
+            holder.add_child(sc_blade)
+            var sc_tip := _prim_cone(0.03, 0.16, metal)
+            sc_tip.position = Vector3(0.36, 0.7, 0.0)
+            sc_tip.rotation.z = 1.2
+            holder.add_child(sc_tip)
+        "skull":
+            # шаг 48: череп шептунов — светящимися глазницами вперёд
+            var skull_ball := _prim_sphere(0.1, _mat(Color(0.85, 0.83, 0.76)))
+            skull_ball.position = Vector3(0.0, 0.18, 0.04)
+            holder.add_child(skull_ball)
+            var eye_mat := _mat_em(accent)
+            for s in [-1.0, 1.0]:
+                var eye_s := _prim_sphere(0.02, eye_mat)
+                eye_s.position = Vector3(s * 0.035, 0.2, 0.12)
+                holder.add_child(eye_s)
+            _weapon_glow = eye_mat
+        "whip", "hook":
+            # шаг 48: хлыст из позвонков / крюк бездны — цепочка звеньев
+            for i in range(7):
+                var seg := _prim_sphere(0.03 + 0.004 * float(i), metal)
+                seg.position = Vector3(0.0, 0.1 + 0.09 * float(i), 0.06)
+                holder.add_child(seg)
+            if weapon == "hook":
+                var hook := _prim_cone(0.035, 0.16, metal)
+                hook.position = Vector3(0.0, 0.76, 0.08)
+                hook.rotation.z = -0.6
+                holder.add_child(hook)
+        "chalice":
+            # шаг 48: кубок — чаша на ножке
+            var ch_stem := _prim_cyl(0.02, 0.18, metal)
+            ch_stem.position = Vector3(0.0, 0.06, 0.04)
+            holder.add_child(ch_stem)
+            var ch_cup := _prim_cyl(0.07, 0.14, metal)
+            ch_cup.position = Vector3(0.0, 0.2, 0.04)
+            holder.add_child(ch_cup)
+            var ch_glow := _prim_sphere(0.05, _mat_em(accent))
+            ch_glow.position = Vector3(0.0, 0.2, 0.04)
+            holder.add_child(ch_glow)
+            _weapon_glow = ch_glow.get_active_material(0) \
+                    as StandardMaterial3D
+        "jar", "flask":
+            # шаг 48: банка с духом / флакон серы — сосуд со свечением
+            var j_body := _prim_cyl(0.065, 0.2, _mat(
+                    Color(0.55, 0.6, 0.62)))
+            j_body.position = Vector3(0.0, 0.14, 0.04)
+            holder.add_child(j_body)
+            var j_neck := _prim_cyl(0.035, 0.08, _mat(Color(0.5, 0.55, 0.58)))
+            j_neck.position = Vector3(0.0, 0.28, 0.04)
+            holder.add_child(j_neck)
+            var j_glow := _prim_sphere(0.05, _mat_em(accent))
+            j_glow.position = Vector3(0.0, 0.16, 0.04)
+            holder.add_child(j_glow)
+            _weapon_glow = j_glow.get_active_material(0) \
+                    as StandardMaterial3D
+        "censer":
+            # шаг 48: кадило — шар с дымом на цепочках
+            var c_ball := _prim_sphere(0.08, metal)
+            c_ball.position = Vector3(0.0, 0.12, 0.04)
+            holder.add_child(c_ball)
+            for s in [-1.0, 1.0]:
+                var chain := _prim_cyl(0.01, 0.24, metal)
+                chain.position = Vector3(s * 0.06, 0.24, 0.04)
+                chain.rotation.z = s * 0.35
+                holder.add_child(chain)
+            var c_smoke := _prim_sphere(0.04, _mat_em(accent))
+            c_smoke.position = Vector3(0.0, 0.36, 0.04)
+            holder.add_child(c_smoke)
+            _weapon_glow = c_smoke.get_active_material(0) \
+                    as StandardMaterial3D
+        "lantern":
+            # шаг 48: фонарь склепа — коробка со светом
+            var l_box := _prim_box(Vector3(0.14, 0.18, 0.14), metal)
+            l_box.position = Vector3(0.0, 0.14, 0.05)
+            holder.add_child(l_box)
+            var l_glow := _prim_sphere(0.06, _mat_em(accent))
+            l_glow.position = Vector3(0.0, 0.14, 0.05)
+            holder.add_child(l_glow)
+            _weapon_glow = l_glow.get_active_material(0) \
+                    as StandardMaterial3D
+            var l_loop := _prim_cyl(0.012, 0.12, metal)
+            l_loop.position = Vector3(0.0, 0.26, 0.05)
+            l_loop.rotation.z = PI / 2.0
+            holder.add_child(l_loop)
+        "idol":
+            # шаг 48: идол/восковая кукла — фигурка на подставке
+            var i_base := _prim_box(Vector3(0.12, 0.04, 0.12), metal)
+            i_base.position = Vector3(0.0, 0.04, 0.05)
+            holder.add_child(i_base)
+            var i_body := _prim_cyl(0.05, 0.22, _mat(accent))
+            i_body.position = Vector3(0.0, 0.17, 0.05)
+            holder.add_child(i_body)
+            var i_head := _prim_sphere(0.055, _mat(accent))
+            i_head.position = Vector3(0.0, 0.33, 0.05)
+            holder.add_child(i_head)
+        "horn":
+            # шаг 48: рог Ваала — изогнутый рог
+            var h_cone := _prim_cone(0.09, 0.5, _mat(accent))
+            h_cone.position = Vector3(0.0, 0.22, 0.05)
+            h_cone.rotation.x = 0.7
+            holder.add_child(h_cone)
+            var h_mouth := _prim_cyl(0.028, 0.08, metal)
+            h_mouth.position = Vector3(0.0, 0.44, 0.16)
+            holder.add_child(h_mouth)
+        "quill":
+            # шаг 48: перо пакта — длинное перо с металлическим остриём
+            var q_shaft := _prim_cyl(0.014, 0.5, _mat(Color(0.92, 0.9, 0.86)))
+            q_shaft.position = Vector3(0.0, 0.2, 0.04)
+            holder.add_child(q_shaft)
+            var q_nib := _prim_cone(0.02, 0.08, metal)
+            q_nib.position = Vector3(0.0, 0.48, 0.04)
+            holder.add_child(q_nib)
+            for i in range(4):
+                var barb := _prim_box(Vector3(0.11 - 0.02 * float(i),
+                        0.03, 0.01), _mat(Color(0.9, 0.35, 0.4)))
+                barb.position = Vector3(0.0, 0.16 + 0.07 * float(i), 0.05)
+                barb.rotation.z = 0.25
+                holder.add_child(barb)
+        "mirror":
+            # шаг 48: зеркало порчи — диск с рамой
+            var m_disc := _prim_cyl(0.11, 0.02, _mat_em(accent))
+            m_disc.rotation.x = PI / 2.0
+            m_disc.position = Vector3(0.0, 0.2, 0.06)
+            holder.add_child(m_disc)
+            _weapon_glow = m_disc.get_active_material(0) \
+                    as StandardMaterial3D
+            var m_frame := _prim_cyl(0.13, 0.015, metal)
+            m_frame.rotation.x = PI / 2.0
+            m_frame.position = Vector3(0.0, 0.2, 0.05)
+            holder.add_child(m_frame)
+            var m_handle := _prim_cyl(0.02, 0.16, metal)
+            m_handle.position = Vector3(0.0, 0.1, 0.02)
+            holder.add_child(m_handle)
+        "bell":
+            # шаг 48: погребальный колокол — купол с языком
+            var b_dome := _prim_cone(0.12, 0.2, metal)
+            b_dome.position = Vector3(0.0, 0.24, 0.04)
+            holder.add_child(b_dome)
+            var b_clap := _prim_sphere(0.035, _mat_em(accent))
+            b_clap.position = Vector3(0.0, 0.1, 0.05)
+            holder.add_child(b_clap)
+            _weapon_glow = b_clap.get_active_material(0) \
+                    as StandardMaterial3D
+        "heart":
+            # шаг 48: сердце в цепях — пульсирующее сердце с оковами
+            var he_ball := _prim_sphere(0.09, _mat_em(accent))
+            he_ball.position = Vector3(0.0, 0.16, 0.04)
+            holder.add_child(he_ball)
+            _weapon_glow = he_ball.get_active_material(0) \
+                    as StandardMaterial3D
+            for i in range(4):
+                var shackle := _prim_cyl(0.012, 0.2, metal)
+                shackle.position = Vector3(0.0, 0.16, 0.04)
+                shackle.rotation.z = PI * 0.25 * float(i)
+                holder.add_child(shackle)
+        "flute":
+            # шаг 48: флейта из кости — трубка с отверстиями
+            var f_tube := _prim_cyl(0.024, 0.44, _mat(Color(0.85, 0.83, 0.72)))
+            f_tube.position = Vector3(0.0, 0.18, 0.04)
+            holder.add_child(f_tube)
+            for i in range(4):
+                var hole := _prim_sphere(0.012, _mat(Color(0.2, 0.18, 0.15)))
+                hole.position = Vector3(0.0, 0.08 + 0.09 * float(i), 0.07)
+                holder.add_child(hole)
+        "crown":
+            # шаг 48: корона крыс — зубчатый обруч (держится в руке)
+            var c_ring := _prim_cyl(0.11, 0.06, metal)
+            c_ring.position = Vector3(0.0, 0.16, 0.05)
+            holder.add_child(c_ring)
+            for i in range(5):
+                var tooth := _prim_cone(0.02, 0.1, metal)
+                tooth.position = Vector3(-0.08 + 0.04 * float(i), 0.22, 0.05)
+                holder.add_child(tooth)
+        "sigil":
+            # шаг 48: печать углей — диск с рунами-гранями
+            var sg_disc := _prim_cyl(0.1, 0.03, metal)
+            sg_disc.rotation.x = PI / 2.0
+            sg_disc.position = Vector3(0.0, 0.16, 0.06)
+            holder.add_child(sg_disc)
+            var sg_rune := _prim_sphere(0.045, _mat_em(accent))
+            sg_rune.position = Vector3(0.0, 0.16, 0.08)
+            holder.add_child(sg_rune)
+            _weapon_glow = sg_rune.get_active_material(0) \
+                    as StandardMaterial3D
         "claws":
             for i in range(3):
                 var claw := _prim_cone(0.015, 0.14,
@@ -832,6 +1282,155 @@ func _attach_weapon(arm_r: Node3D, weapon: String, accent: Color) -> void:
                     _mat(dark(accent, 0.8)))
             tome.position = Vector3(0.0, -0.02, 0.1)
             holder.add_child(tome)
+
+## ШАГ 48: одеяние на теле куклы — накладки на торс/бёдра. Слои:
+## тело (базовые боксы) -> одеяние (эта накладка) -> оружие (в руке).
+## Накладки чуть БОЛЬШЕ базовых частей (прирост ~0.02 юнита) — поверхности
+## не совпадают (нет z-fighting), пересечения с телом нет; узлы-дети
+## торса следуют процедурным анимациям позы (наклон/замах/ходьба).
+func _attach_garment(torso: Node3D, kind: String, main: Color,
+        trim: Color) -> void:
+    var holder := Node3D.new()
+    holder.name = "GarmentHolder"
+    torso.add_child(holder)
+    _parts["garment_holder"] = holder
+    var bulk: float = float(_last_style.get("bulk", 1.0))
+    var cloth_mat := _mat(main)
+    var trim_mat := _mat_metal(trim)
+    match kind:
+        "padded":
+            # стёганая куртка: туника + поперечные стёжки
+            _g_chest(holder, cloth_mat, bulk)
+            for i in range(3):
+                var stitch := _prim_box(Vector3(0.29 * bulk, 0.02, 0.18),
+                        _mat(dark(main, 0.75)))
+                stitch.position = Vector3(0.0, -0.06 + 0.07 * float(i), 0.0)
+                holder.add_child(stitch)
+            _g_belt(holder, trim_mat, bulk)
+        "leather":
+            # кожаный панцирь: нагрудник + наплечные ремни
+            _g_chest(holder, cloth_mat, bulk)
+            for s in [-1.0, 1.0]:
+                var strap := _prim_box(Vector3(0.05, 0.3, 0.17), trim_mat)
+                strap.position = Vector3(s * 0.09 * bulk, 0.1, 0.0)
+                strap.rotation.z = s * 0.3
+                holder.add_child(strap)
+            _g_belt(holder, trim_mat, bulk)
+        "chain":
+            # кольчуга: металлический торс + короткая кольчужная юбка
+            _g_chest(holder, _mat_metal(main), bulk)
+            _g_skirt(holder, _mat_metal(dark(main, 0.85)), 0.22)
+            for s in [-1.0, 1.0]:
+                var ring_p := _prim_sphere(0.06, _mat_metal(main))
+                ring_p.position = Vector3(s * 0.16 * bulk, 0.2, 0.0)
+                holder.add_child(ring_p)
+        "scale":
+            # чешуйчатый доспех: базовый панцирь + ряды чешуек
+            _g_chest(holder, cloth_mat, bulk)
+            for row in range(3):
+                for col in range(4):
+                    var scale := _prim_box(Vector3(0.06, 0.05, 0.02), trim_mat)
+                    scale.position = Vector3(-0.09 * bulk + 0.06 * float(col),
+                            0.12 - 0.08 * float(row), 0.085)
+                    holder.add_child(scale)
+            _g_skirt(holder, cloth_mat, 0.2)
+        "plate":
+            # латный доспех: кираса + наплечники + набедренные пластины
+            _g_chest(holder, trim_mat, bulk)
+            for s in [-1.0, 1.0]:
+                var pd := _prim_sphere(0.095, trim_mat)
+                pd.position = Vector3(s * 0.17 * bulk, 0.2, 0.0)
+                holder.add_child(pd)
+            var ridge := _prim_box(Vector3(0.05, 0.3, 0.18), trim_mat)
+            ridge.position = Vector3(0.0, 0.08, 0.0)
+            holder.add_child(ridge)
+            _g_skirt(holder, trim_mat, 0.24)
+            _g_belt(holder, _mat_metal(dark(main, 0.7)), bulk)
+        "brigandine":
+            # бригантина: сукно с заклёпками
+            _g_chest(holder, cloth_mat, bulk)
+            for row in range(3):
+                for col in range(4):
+                    var stud := _prim_sphere(0.015, trim_mat)
+                    stud.position = Vector3(-0.09 * bulk + 0.06 * float(col),
+                            0.1 - 0.09 * float(row), 0.085)
+                    holder.add_child(stud)
+            _g_belt(holder, trim_mat, bulk)
+        "dragon":
+            # драконья чешуя: зелёные пластины + роговые шипы
+            _g_chest(holder, cloth_mat, bulk)
+            for row in range(3):
+                for col in range(4):
+                    var dsc := _prim_box(Vector3(0.06, 0.05, 0.02), trim_mat)
+                    dsc.position = Vector3(-0.09 * bulk + 0.06 * float(col),
+                            0.12 - 0.08 * float(row), 0.085)
+                    holder.add_child(dsc)
+            for s in [-1.0, 1.0]:
+                var horn := _prim_cone(0.025, 0.12, trim_mat)
+                horn.position = Vector3(s * 0.17 * bulk, 0.26, 0.0)
+                horn.rotation.z = -s * 0.4
+                holder.add_child(horn)
+            _g_skirt(holder, cloth_mat, 0.2)
+        "cloak":
+            # плащ бездны: мантия на плечах + длинный плащ за спиной
+            var mantle := _prim_box(Vector3(0.3 * bulk, 0.1, 0.18), cloth_mat)
+            mantle.position = Vector3(0.0, 0.22, 0.0)
+            holder.add_child(mantle)
+            var cape := _prim_box(Vector3(0.26 * bulk, 0.44, 0.03), cloth_mat)
+            cape.position = Vector3(0.0, 0.02, -0.1)
+            cape.rotation.x = 0.12
+            holder.add_child(cape)
+            var clasp := _prim_sphere(0.03, _mat_em(trim))
+            clasp.position = Vector3(0.0, 0.22, 0.09)
+            holder.add_child(clasp)
+            _g_skirt(holder, cloth_mat, 0.26)
+        "carapace":
+            # панцирь бездны: хитиновые пластины с фиолетовым свечением
+            _g_chest(holder, _mat(dark(main, 1.2)), bulk)
+            for row in range(3):
+                var plate := _prim_box(Vector3(0.26 * bulk, 0.07, 0.19), trim_mat)
+                plate.position = Vector3(0.0, 0.14 - 0.08 * float(row), 0.0)
+                holder.add_child(plate)
+            for s in [-1.0, 1.0]:
+                var spike_c := _prim_cone(0.03, 0.14, trim_mat)
+                spike_c.position = Vector3(s * 0.17 * bulk, 0.24, 0.0)
+                spike_c.rotation.z = -s * 0.5
+                holder.add_child(spike_c)
+            _g_skirt(holder, _mat(dark(main, 1.2)), 0.22)
+        "robe":
+            # магическое одеяние: длинная роба + мантия на плечах + кайма
+            _g_skirt(holder, cloth_mat, 0.5)
+            _g_chest(holder, cloth_mat, bulk)
+            var mantle_r := _prim_box(Vector3(0.32 * bulk, 0.12, 0.17),
+                    _mat(dark(main, 0.85)))
+            mantle_r.position = Vector3(0.0, 0.22, 0.0)
+            holder.add_child(mantle_r)
+            for s in [-1.0, 1.0]:
+                var clasp_r := _prim_sphere(0.022, trim_mat)
+                clasp_r.position = Vector3(s * 0.13 * bulk, 0.2, 0.08)
+                holder.add_child(clasp_r)
+            # светящаяся кайма подола (отделка предмета)
+            var hem := _prim_cyl(0.255, 0.03, _mat_em(trim.lightened(0.2)))
+            hem.position = Vector3(0.0, -0.28 - 0.15 - 0.42, 0.0)
+            holder.add_child(hem)
+
+# Нагрудная накладка (чуть шире базовой груди, поверх туники).
+func _g_chest(holder: Node3D, mat: Material, bulk: float) -> void:
+    var chest := _prim_box(Vector3(0.29 * bulk, 0.35, 0.185), mat)
+    chest.position = Vector3(0.0, 0.05, 0.0)
+    holder.add_child(chest)
+
+# Пояс с пряжкой.
+func _g_belt(holder: Node3D, mat: Material, bulk: float) -> void:
+    var belt := _prim_box(Vector3(0.27 * bulk, 0.07, 0.16), mat)
+    belt.position = Vector3(0.0, -0.16, 0.0)
+    holder.add_child(belt)
+
+# Юбка/фальды: конус на бёдрах (у робы — длинный, у брони — короткий).
+func _g_skirt(holder: Node3D, mat: Material, h: float) -> void:
+    var skirt := _prim_cone(0.26, h, mat)
+    skirt.position = Vector3(0.0, -0.28 - (h - 0.2) * 0.5, 0.0)
+    holder.add_child(skirt)
 
 func _attach_wings(torso: Node3D, color: Color) -> void:
     var mat := _mat(color)

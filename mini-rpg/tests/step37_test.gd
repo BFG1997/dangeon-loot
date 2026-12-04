@@ -26,8 +26,9 @@ func _ready() -> void:
     # ================= 1. атлас стен с окнами =================
     var wall_tex: Texture2D = load(
         "res://assets/tilesets/dungeon_tiles_iso_wall.png")
-    check("атлас стен HD: 256x3360 (42 ряда блоков 32x80, шаг 42)",
-        wall_tex.get_size() == Vector2(256, 3360))
+    # шаг 44: cutaway-ряды удвоили атлас (3360 → 6720)
+    check("атлас стен HD: 256x6720 (42 ряда + 42 cutaway-ряда, шаг 42/44)",
+        wall_tex.get_size() == Vector2(256, 6720))
     var wimg := Image.new()
     wimg.load(ProjectSettings.globalize_path(
         "res://assets/tilesets/dungeon_tiles_iso_wall.png"))
@@ -192,19 +193,28 @@ func _ready() -> void:
     check("реквизит посажен по изо-оффсетам", prop_off_ok)
     var door_off_ok := true
     for rec in dungeon._doors:
-        var spr: Sprite2D = rec["sprite"]
-        if spr.position != dungeon.DOOR_SPRITE_OFF \
-                or spr.texture.resource_path.findn("door_iso") < 0:
+        # ШАГ 51: двери — ИЗО-спрайты (параллелограмм в плоскости фасада):
+        # текстура door_ew/door_ns, оффсет по ориентации, z_index=2
+        var spr51: Sprite2D = rec["sprite"]
+        if spr51 == null or not (spr51.texture.resource_path.findn("door_ew") >= 0
+                or spr51.texture.resource_path.findn("door_ns") >= 0):
             door_off_ok = false
-    check("двери данжа: door_iso.png и оффсет (0,8) — накладка на блок",
+    check("двери данжа: ИЗО-текстуры шага 51 (door_ew/door_ns)",
         door_off_ok or dungeon._doors.is_empty())
     var stairs_ok := true
     for store in [dungeon._stairs_up, dungeon._stairs_down]:
         if (store as Dictionary).is_empty():
             continue
+        # fix49/шаг 48: «вверх» — объёмная 3D-модель PropDoll (окно диорамы),
+        # «вниз» — ДЫРА в полу (тайл ряда 26, ни спрайта, ни модели);
+        # ШАГ 51: «вверх» — ИЗО-спрайт stairs_up_iso (56x96, z_index 2)
+        if store == dungeon._stairs_down:
+            continue   # дыра — только тайл (проверяется в fix_test 4а/4б)
         var marker: Node2D = null
         for ch in dungeon._level_root.get_children():
-            if ch is Node2D and (ch as Node2D).position == store["pos"] \
+            # ШАГ 54: лестница вверх сортируется на cy + STAIRS_SORT_DY
+            if ch is Node2D and (ch as Node2D).position.distance_to(
+                    store["pos"]) < 6.0 \
                     and (ch as Node2D).get_child_count() > 2:
                 marker = ch
         if marker == null:
@@ -214,11 +224,15 @@ func _ready() -> void:
         for ch in marker.get_children():
             if ch is Sprite2D and (ch as Sprite2D).texture != null:
                 var ts := (ch as Sprite2D).texture.get_size()
-                if ts == Vector2(56, 68):
+                # ШАГ 53: цельная изо-лестница (холст 4x 288x248);
+                # прежние 152x116 (шаг 52) / 56x96 (шаг 51) — фоллбеки
+                if ts == Vector2(288, 248) or ts == Vector2(152, 116) \
+                        or ts == Vector2(56, 96):
                     found = true
         if not found:
             stairs_ok = false
-    check("лестницы: изо-спрайты 56x68 (HD) на маркерах", stairs_ok)
+    check("лестница вверх: ИЗО-спрайт шага 52 (152x116) на маркере",
+        stairs_ok)
     # факелы: у каждой стойки есть спрайт-пламя и свет (узлы Torch_*)
     var torch_ok := 0
     for ch in dungeon._entities.get_children():

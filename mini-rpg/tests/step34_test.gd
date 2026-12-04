@@ -19,6 +19,10 @@ func check(label: String, ok: bool) -> void:
 
 ## BFS от точки по не-твёрдым клеткам (двери «D» — стены, если open_doors
 ## == false; при open_doors == true двери «D» считаются полом).
+## РАБОТА НАД ОШИБКАМИ (п.1/п.3): BFS теста: обычная дверь «d» ПРОХОДИМА
+## (открывается бесплатно — герой всегда может пройти), лестницы «<>» —
+## ТВЁРДЫЕ, но ДОСТИЖИМЫ как ЦЕЛЬ (подошли вплотную — вход по клику/E);
+## open_doors: и запертая «D» проходима (симуляция ключа).
 func bfs(grid: Array[String], start: Vector2i, open_doors: bool) -> Dictionary:
     var seen := {}
     var queue: Array[Vector2i] = [start]
@@ -35,9 +39,13 @@ func bfs(grid: Array[String], start: Vector2i, open_doors: bool) -> Dictionary:
                 continue
             var ch := String(grid[nxt.y][nxt.x])
             var solid := DungeonBestiary.SOLID.contains(ch)
-            if open_doors and ch == "D":
+            if open_doors and (ch == "D" or ch == "d"):
                 solid = false
+            elif ch == "d":
+                solid = false      # обычная дверь открывается бесплатно
             if solid:
+                if ch == "<" or ch == ">":
+                    seen[nxt] = true   # твёрдая лестница — ЦЕЛЬ (вплотную)
                 continue
             seen[nxt] = true
             queue.append(nxt)
@@ -109,14 +117,14 @@ func _ready() -> void:
                     if not rect.grow(-1).has_point(door) \
                             and not rect.has_point(door):
                         doors_shape_ok = false
-                    var center := rect.position + rect.size / 2
-                    var dx := center.x - door.x
-                    var dy := center.y - door.y
-                    var step := Vector2i(1 if dx > 0 else -1, 0) \
-                        if absi(dx) >= absi(dy) \
-                        else Vector2i(0, 1 if dy > 0 else -1)
-                    var inward: Vector2i = door + step
-                    var outward: Vector2i = door - step
+                    # ШАГ 50: нормаль двери — по СТОРОНЕ кольца (раньше
+                    # доминирующая ось к центру — для клеток у угла давала
+                    # косые двери); inward/outward строго перпендикулярны
+                    var n := DungeonBestiary._ring_normal(door, rect)
+                    if n == Vector2i.ZERO:
+                        doors_shape_ok = false   # дверь в углу — не бывает
+                    var inward: Vector2i = door + n
+                    var outward: Vector2i = door - n
                     if DungeonBestiary.SOLID.contains(String(g[inward.y][inward.x])) \
                             or DungeonBestiary.SOLID.contains(
                                 String(g[outward.y][outward.x])):
@@ -318,7 +326,7 @@ func _ready() -> void:
         # с ключом — открывается
         Game.add_key()
         dungeon._try_open_door(door)
-        await get_tree().process_frame
+        await get_tree().create_timer(0.55).timeout   # анимация шага 48 (~0.36 с)
         check("ключ потрачен (одноразовый)", Game.key_count() == 0)
         check("дверь открылась: тайл стал полом",
             String(dungeon._grid[dt.y][dt.x]) != "D" \
@@ -333,9 +341,14 @@ func _ready() -> void:
         await get_tree().process_frame
         check("повторное открытие ничего не ломает",
             Game.key_count() == 0)
-        # вторая дверь: E рядом, ключей нет — отказ; ключ есть — открытие
-        if dungeon._doors.size() >= 1:
-            var door2: Dictionary = dungeon._doors[dungeon._doors.size() - 1]
+        # вторая ЗАПЕРТАЯ дверь: E рядом, ключей нет — отказ; ключ есть —
+        # открытие (в списке теперь и обычные «d» — берём именно «D»)
+        var door2: Dictionary = {}
+        for rec in dungeon._doors:
+            if bool(rec.get("locked", false)):
+                door2 = rec
+                break
+        if not door2.is_empty():
             var dt2: Vector2i = door2["tile"]
             dungeon.player.position = (door2["pos"] as Vector2) \
                 + Vector2(0, 10)
@@ -345,7 +358,7 @@ func _ready() -> void:
                 String(dungeon._grid[dt2.y][dt2.x]) == "D")
             Game.add_key()
             dungeon._use_nearest_stairs()
-            await get_tree().process_frame
+            await get_tree().create_timer(0.55).timeout  # анимация шага 48
             check("E с ключом открывает вторую дверь",
                 String(dungeon._grid[dt2.y][dt2.x]) != "D")
     # ================= 7. HUD показывает ключи =================

@@ -10,6 +10,34 @@
 class_name Loot
 extends RefCounted
 
+## -------------------------------------------------- ШАГ 48: ЕДИНЫЙ БАЛАНС
+## Все ключи и шансы экипировки — ЗДЕСЬ, в одном месте: правка баланса
+## без поиска значений по всему коду. В скобках — прежние значения.
+
+## Экипировка с врага (шанс, %): оружие выпадает заметно чаще — повод
+## менять экипировку есть почти в каждом бою… но не в каждом (было 12).
+const FOE_GEAR_CHANCE := 28
+
+## Оружие из бочки/ящика (шанс, %) — НОВЫЙ источник дропа (было 0).
+const PROP_GEAR_CHANCE := 10
+
+## Ключи (шанс, %): реже В НЕСКОЛЬКО РАЗ — ключи остаются полезным
+## ограниченным ресурсом, а не заполняют сумку после каждого боя.
+## Гарантированные ключи (см. GuaranteedKey пропсы) компенсируют
+## редкость для запертых комнат.
+const KEY_DROPS := {
+    "prop": 6,     # бочка/ящик (было 22 — уменьшено в 3.7 раза)
+    "chest": 6,    # сундук (было 20 — уменьшено в 3.3 раза)
+    "foe": 3,      # обычный враг (было 7 — уменьшено в 2.3 раза)
+}
+
+## Скольких «гарантированных» ключей хватает этажу: половина от числа
+## запертых комнат (минимум один, максимум два) — обычные случайные
+## ключи могут и не выпасть, а гарантированные спрятаны в бочках/ящиках
+## этажа: запертые наградные комнаты открываемы БЕЗ удачи (раздельные
+## пулы «случайных» и «гарантированных» ключей).
+const GUARANTEED_KEY_MAX := 2
+
 ## Шансы качества (вес из 100): серая — частая и слабая,
 ## фиолетовая — самая редкая и самая сильная.
 const QUALITIES: Array[Dictionary] = [
@@ -36,13 +64,14 @@ static func roll_quality() -> Dictionary:
 ## Категории добычи из сундука и их веса (из 100). Числа подтверждены
 ## (шаг 25). Золото — чаще всего, питьё и зелья — на подъём,
 ## экипировка — реже, одеяния (только магу) — реже прочего.
+## ШАГ 48: оружие — заметно чаще (14→24), место взято у золота/питья/брони.
 const CHEST_TABLES: Array[Dictionary] = [
-    {"id": "gold", "weight": 30},
+    {"id": "gold", "weight": 28},
     {"id": "potion", "weight": 22},
-    {"id": "drink", "weight": 14},
-    {"id": "weapon", "weight": 14},
-    {"id": "armor", "weight": 12},
-    {"id": "robe", "weight": 8},
+    {"id": "drink", "weight": 10},
+    {"id": "weapon", "weight": 24},
+    {"id": "armor", "weight": 10},
+    {"id": "robe", "weight": 6},
 ]
 
 ## Качество экипировки из сундуков: сундуки щедрее обычных падений
@@ -265,8 +294,8 @@ static func epic_weapon_loot(hero_id: String = "") -> Dictionary:
 
 # --------------------------------------------- добыча с врагов (шаг 22)
 
-## Шанс (в процентах), что враг уронит экипировку: оружие или броню.
-const FOE_GEAR_CHANCE := 12
+## Шанс FOE_GEAR_CHANCE и таблица ключей KEY_DROPS — см. блок
+## «ШАГ 48: ЕДИНЫЙ БАЛАНС» вверху файла.
 
 ## Качество дропа с врагов: скромнее сундуков — серое чаще,
 ## золотое — большая редкость.
@@ -276,9 +305,10 @@ const FOE_GEAR_QUALITY: Array[Dictionary] = [
     {"id": "gold", "weight": 10},
 ]
 
-## Дроп экипировки с врага (шаг 22; шаг 33 — смещение под героя):
-## случайное оружие или броня из пула глубины этажа, качество — по
-## FOE_GEAR_QUALITY. Пустой пул — отступаем к золоту.
+## Дроп экипировки с врага (шаг 22; шаг 33 — смещение под героя;
+## шаг 48 — шанс 28% из FOE_GEAR_CHANCE): случайное оружие или броня
+## из пула глубины этажа, качество — по FOE_GEAR_QUALITY.
+## Пустой пул — отступаем к золоту.
 static func foe_gear_drop(floor_num: int, hero_id: String = "") -> Dictionary:
     var category := "weapon" if randi() % 100 < 60 else "armor"
     var pools: Dictionary = CHEST_POOLS.get(category, {})
@@ -288,5 +318,18 @@ static func foe_gear_drop(floor_num: int, hero_id: String = "") -> Dictionary:
     var item_id := _pick_id(pool)
     if item_id.is_empty():
         return {"gold": chest_gold(floor_num)}
+    var quality := String(_weighted_pick(FOE_GEAR_QUALITY).get("id", "gray"))
+    return {"item_id": item_id, "quality": quality}
+
+## ШАГ 48: оружие из бочки/ящика — только ОРУЖИЕ (броня из бочек не
+## падает), со смещением под героя. Возвращает {"item_id", "quality"}
+## или пустой словарь (фолбэк золота — на стороне сцены).
+static func prop_weapon_drop(floor_num: int, hero_id: String = "") -> Dictionary:
+    var pools: Dictionary = CHEST_POOLS.get("weapon", {})
+    var pool := _tier_pool(pools, floor_num)
+    pool = _biased_weapon_pool(pool, hero_id)
+    var item_id := _pick_id(pool)
+    if item_id.is_empty():
+        return {}
     var quality := String(_weighted_pick(FOE_GEAR_QUALITY).get("id", "gray"))
     return {"item_id": item_id, "quality": quality}

@@ -30,7 +30,10 @@ func _ready() -> void:
     var wimg := Image.new()
     wimg.load(ProjectSettings.globalize_path(
         "res://assets/tilesets/dungeon_tiles_iso_wall.png"))
-    check("атлас пола 256x416", fimg.get_size() == Vector2i(256, 416))
+    # РАБОТА НАД ОШИБКАМИ (п.4): атлас полов расширен рядом 26 — «дыра»
+    # в полу для лестницы вниз (256x416 -> 256x432)
+    check("атлас пола 256x432 (ряд 26 — дыра, п.4)",
+        fimg.get_size() == Vector2i(256, 432))
     check("атлас стен 256x6720 (шаг 44: +cutaway-ряды)", \
         wimg.get_size() == Vector2i(256, 6720))
     # шум тайла пола (1,1): стд. отклонение текселей должно быть УМЕРЕННЫМ

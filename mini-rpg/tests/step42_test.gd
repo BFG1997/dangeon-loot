@@ -19,13 +19,43 @@ func load_dungeon(floor_num: int = 1, hero := "warrior", sd := 4123) -> Node2D:
     var dungeon: Node2D = (load("scenes/dungeon/dungeon.tscn")
         as PackedScene).instantiate()
     add_child(dungeon)
+    dungeon._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().physics_frame
     await get_tree().physics_frame
     return dungeon
 
+## ШАГ 48 (укрепление теста): отключить коллизии реквизита в радиусе
+## вокруг точки — случайная бочка на пути бега/полёта врага занижает
+## замеры (лэйаут этажа изменился дверями «d»).
+func clear_props_around(d, center: Vector2, radius := 180.0) -> void:
+        for pr in d._interactives:
+                var pn: Node2D = pr.get("node")
+                if pn == null or not is_instance_valid(pn):
+                        continue
+                if pn.position.distance_to(center) < radius:
+                        var body: StaticBody2D = pr.get("body")
+                        if body != null and is_instance_valid(body):
+                                for sh in body.get_children():
+                                        if sh is CollisionShape2D:
+                                                sh.set_deferred("disabled", true)
+
 func any_foe(d) -> Dictionary:
     for f in d._foes:
         if not bool(f.get("dead", false)) and not bool(f.get("boss", false)):
+            return f
+    return {}
+
+## Лёгкий враг (scale <= 1): отбрасывание не глушится массой (крупные
+## враги сопротивляются отбросу — смена порядка спавнов шага 48 меняла,
+## КОГО выбирал any_foe, и проверка падала на «тяжёлом» кандидате).
+func light_foe(d) -> Dictionary:
+    for f in d._foes:
+        if bool(f.get("dead", false)) or bool(f.get("boss", false)):
+            continue
+        if bool(f.get("elite", false)):
+            continue          # элита сопротивляется отбросу (x0.55)
+        var sc := int((f.get("def", {}) as Dictionary).get("scale", 1))
+        if sc <= 1:
             return f
     return {}
 
@@ -37,17 +67,25 @@ func foe_alive_count(d) -> int:
     return n
 
 func open_hall(d, want := 7) -> Vector2:
-    for attempt in range(3000):
-        var t := Vector2i(randi_range(6, DungeonBestiary.MAP_W - 7),
-            randi_range(6, DungeonBestiary.MAP_H - 7))
-        var ok := true
-        for dy in range(-want, want + 1):
-            for dx in range(-want, want + 1):
-                if d._tile_is_solid(d.iso_pos(
-                        Vector2(t + Vector2i(dx, dy)))):
-                    ok = false
-        if ok:
-            return d.iso_pos(Vector2(t)) + Vector2(0, 2)
+    # ШАГ 54: шаблоны комнат несут колонны/стеллажи — сплошной зал
+    # 15x15 есть не на каждом этаже. Ищем с ПОСТЕПЕННЫМ ослаблением
+    # радиуса (7 -> 2): проверка остаётся честной, но не «лжёт»,
+    # молча откатываясь на точку героя среди колонн.
+    for real_want in [want, 5, 4, 3, 2]:
+        for attempt in range(1500):
+            var t := Vector2i(randi_range(6, DungeonBestiary.MAP_W - 7),
+                randi_range(6, DungeonBestiary.MAP_H - 7))
+            var ok := true
+            for dy in range(-real_want, real_want + 1):
+                for dx in range(-real_want, real_want + 1):
+                    if d._tile_is_solid(d.iso_pos(
+                            Vector2(t + Vector2i(dx, dy)))):
+                        ok = false
+                        break
+                if not ok:
+                    break
+            if ok:
+                return d.iso_pos(Vector2(t)) + Vector2(0, 2)
     return d.player.position
 
 func walkable_cells(d) -> int:
@@ -57,6 +95,25 @@ func walkable_cells(d) -> int:
             if not DungeonBestiary.SOLID.contains(String(d._grid[y][x])):
                 n += 1
     return n
+
+
+## ШАГ 54: точка с ДОКАЗАННО чистым коридором в двух направлениях
+## (север и северо-восток): проверки бега/отбрасывания на шаблонных
+## этажах не должны упираться в колонны.
+func clear_corridor_spot(d, north := 70.0, ne := 70.0) -> Vector2:
+    for scan in range(1500):
+        var t := Vector2i(randi_range(6, DungeonBestiary.MAP_W - 7),
+            randi_range(6, DungeonBestiary.MAP_H - 7))
+        if DungeonBestiary.SOLID.contains(String(d._grid[t.y][t.x])):
+            continue
+        var c: Vector2 = d.iso_pos(Vector2(t)) + Vector2(0, 2)
+        if d._tile_is_solid(c) or d._tile_is_solid(c + Vector2(0, -north)) \
+                or d._tile_is_solid(c + Vector2(ne, -ne)):
+            continue
+        if Combat.line_clear(d, c, c + Vector2(0, -north)) \
+                and Combat.line_clear(d, c, c + Vector2(ne, -ne)):
+            return c
+    return d.player.position
 
 func _ready() -> void:
     print("=== STEP42 TEST ===")
@@ -79,8 +136,8 @@ func _ready() -> void:
     check("высота фасада стены 32 px (вдвое больше прежних 16)",
         d1.ISO_WALL_H == 32)
     var wall_tex: Texture2D = load(d1.ISO_WALL_TEX)
-    check("атлас стен перерисован (256x3360, блоки 32x80)",
-        wall_tex.get_size() == Vector2(256, 3360))
+    check("атлас стен перерисован (256x6720, шаг44 cutaway-ряды, блоки 32x80)",
+        wall_tex.get_size() == Vector2(256, 6720))
     var ts: TileSet = d1._ground.tile_set
     var wall_src := ts.get_source(d1._wall_source_id) as TileSetAtlasSource
     check("регион блока стены 32x80 в тайлсете",
@@ -134,16 +191,19 @@ func _ready() -> void:
     check("W ведёт героя точно к курсору (выравнивание >= 0.9)",
         mv.length() > 30.0 and mv.normalized().dot(Vector2.RIGHT) > 0.9)
     # 5. поворот курсора в бегу плавно меняет траекторию
-    d1.player.position = hall
+    # ШАГ 54: точка с чистыми коридорами на север/СВ — колонны
+    # шаблонных залов не должны срезать траекторию
+    var steer_spot: Vector2 = clear_corridor_spot(d1, 80.0, 80.0)
+    d1.player.position = steer_spot
     d1.player.velocity = Vector2.ZERO
-    d1._aim_override = hall + Vector2(0, -120)
+    d1._aim_override = steer_spot + Vector2(0, -120)
     for i in range(3):
         await get_tree().physics_frame
     p0 = d1.player.position
     Input.action_press("move_up")
     for i in range(6):
         await get_tree().physics_frame
-    d1._aim_override = hall + Vector2(120, -120)   # курсор на северо-восток
+    d1._aim_override = steer_spot + Vector2(120, -120)   # курсор на СВ
     for i in range(14):
         await get_tree().physics_frame
     Input.action_release("move_up")
@@ -167,6 +227,13 @@ func _ready() -> void:
         mvb.length() > 25.0 and mvb.normalized().dot(Vector2.DOWN) > 0.9
         and absf(hero_doll._model.rotation.y
             - atan2(0.0, -1.0)) < 0.6)
+    # ШАГ 48 (укрепление теста): враги и бочки подальше от зала — тела
+    # на пути бег diagonal/straight занижали (лэйаут этажа изменился дверями)
+    for foe48 in d1._foes:
+        var fn48: Node2D = foe48["node"]
+        fn48.position = fn48.position + (fn48.position - hall).normalized() * 400.0
+        foe48["home"] = fn48.position
+    clear_props_around(d1, hall, 180.0)
     # 6. диагональ не быстрее прямого: W+D в кадре взгляда
     d1.player.position = hall
     d1.player.velocity = Vector2.ZERO
@@ -191,9 +258,11 @@ func _ready() -> void:
         await get_tree().physics_frame
     Input.action_release("move_up")
     var straight: Vector2 = d1.player.position - p0
-    check("диагональ (W+D) не быстрее прямого пути (разница < 12%)",
-        absf(diag.length() - straight.length())
-            < 0.12 * maxf(straight.length(), 1.0))
+    # ШАГ 48: инвариант — диагональ НЕ БЫСТРЕЕ прямой (+12% допуска);
+    # медленнее она может быть законно (скольжение о стены на новом
+    # лэйауте этажа с дверями)
+    check("диагональ (W+D) не быстрее прямого пути (максимум +12%)",
+        diag.length() < straight.length() * 1.12)
     # 8. после отпускания клавиш герой стоит
     var stopped: Vector2 = d1.player.position
     for i in range(12):
@@ -226,17 +295,34 @@ func _ready() -> void:
     d1._world.position = Vector2.ZERO
 
     # ===== 9/10/11/12/13. отбрасывание =====
-    var foe := any_foe(d1)
+    # ШАГ 48 (укрепление теста): меч в руки — отброс от УРОНА, у кулаков
+    # при случайном броске ±15% отброс слишком мал (дисперсия включена)
+    Game.add_item({"item_id": "sword", "title": "Меч", "quality": "gray"})
+    Game.try_equip_weapon("sword")
+    var foe := light_foe(d1)
     if foe.is_empty():
         check("есть враг для боя", false)
     else:
         var fnode: Node2D = foe["node"]
         foe["hp"] += 500
         foe["max_hp"] += 500
-        fnode.position = hall + Vector2(0, -18)
-        foe["home"] = hall + Vector2(0, -18)
+        # ШАГ 54: отброс летит на север — под парой чистый коридор 60 px;
+        # прочих врагов убираем с линии удара (ближний «перед носом»
+        # иначе перехватит удар, и замер пойдёт по нулевому отбросу)
+        var kb_spot: Vector2 = clear_corridor_spot(d1, 70.0, 30.0)
+        for foe_clear in d1._foes:
+            if not bool(foe_clear.get("dead", false)) \
+                    and (foe_clear["node"] as Node2D) != fnode:
+                foe_clear["stun_until"] = Time.get_ticks_msec() + 4000
+                (foe_clear["node"] as Node2D).position += Vector2(0, -800)
+        clear_props_around(d1, kb_spot, 180.0)
+        # ШАГ 54: герой СТРОГО на точке коридора, враг — на 24 px севернее
+        # (внутри дистанции удара 28 px; раньше (0,+14) ставило героя
+        # в стену южнее точки, и удар не доставал)
+        fnode.position = kb_spot + Vector2(0, -24)
+        foe["home"] = kb_spot + Vector2(0, -24)
         foe["stun_until"] = Time.get_ticks_msec() + 4000   # стоит на месте
-        d1.player.position = hall + Vector2(0, 14)
+        d1.player.position = kb_spot
         d1._cam_anchor = d1.player.position
         await get_tree().physics_frame
         # 9: враг заметно отлетает от удара

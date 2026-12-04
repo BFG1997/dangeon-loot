@@ -154,6 +154,45 @@ static func build(host) -> void:
     host.set("_nav_w", w)
     host.set("_nav_h", h)
 
+
+## ШАГ 48: ТОЧЕЧНОЕ обновление навигации — клетка стала проходимой
+## (дверь открылась). Добавляем точку и связываем с соседями в ОБЕИХ
+## графах (врагов и героя) БЕЗ полной перестройки уровня. Безопасно
+## при повторном вызове: точка уже есть — связи не дублируются
+## (connect_points с bidirectional=true идемпотентен по паре).
+static func open_cell(host, t: Vector2i) -> void:
+    if not walkable(host, t):
+        return
+    var w: int = host.get("_nav_w")
+    var astar: AStar2D = host.get("_nav_astar")
+    if astar != null and not astar.has_point(_id(t, w)):
+        astar.add_point(_id(t, w), tile_center(host, t))
+        _link_neighbors(astar, host, t, w)
+    var hero: AStar2D = host.get("_hero_astar")
+    if hero != null and not hero.has_point(_id(t, w)):
+        hero.add_point(_id(t, w), tile_center(host, t))
+        var tight: bool = host.get("_dungeon_id") != null \
+                        and not clear_at(host, tile_center(host, t), HeroNav.HERO_R)
+        hero.set_point_weight_scale(_id(t, w),
+                HeroNav.TIGHT_COST if tight else 1.0)
+        _link_neighbors(hero, host, t, w)
+
+## Связать точку t с проходимыми соседями (те же правила, что в build:
+## диагонали без среза угла — оба ортогональных соседа проходимы).
+static func _link_neighbors(astar: AStar2D, host, t: Vector2i, w: int) -> void:
+    var id := _id(t, w)
+    for off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+        var n: Vector2i = t + off
+        if walkable(host, n) and astar.has_point(_id(n, w)):
+            astar.connect_points(id, _id(n, w), true)
+    if not DIAG_OK:
+        return
+    for off in [Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]:
+        var d: Vector2i = t + off
+        if walkable(host, d) and astar.has_point(_id(d, w)) \
+                        and walkable(host, Vector2i(t.x, d.y)) \
+                        and walkable(host, Vector2i(d.x, t.y)):
+            astar.connect_points(id, _id(d, w), true)
 static func _id(t: Vector2i, w: int) -> int:
     return t.y * w + t.x
 

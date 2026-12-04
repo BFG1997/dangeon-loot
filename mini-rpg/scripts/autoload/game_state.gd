@@ -1150,6 +1150,12 @@ func strike_weapon_icon() -> String:
 func strike_weapon_class() -> String:
     if not has_weapon():
         return "none"
+    # ШАГ 48: визуальный класс — из таблицы ItemDB.WEAPON_VISUALS
+    # (у каждого вида оружия своя модель в руке); ключевые слова —
+    # страховочный откат для предметов вне таблицы
+    var kind := ItemDB.weapon_visual(equipped_weapon_id)
+    if not kind.is_empty():
+        return kind
     if ItemDB.is_magic(equipped_weapon_id):
         return "staff"      # посохи/жезлы/сферы — древко со сгустком силы
     var t := ItemDB.title(equipped_weapon_id).to_lower()
@@ -1160,6 +1166,48 @@ func strike_weapon_class() -> String:
             or t.contains("булава") or t.contains("цеп"):
         return "axe"
     return "sword"
+
+## ШАГ 48: акцентный цвет оружия (поковка/оковка/свечение навершия).
+func strike_weapon_color() -> Color:
+    if has_weapon():
+        return ItemDB.weapon_visual_color(equipped_weapon_id)
+    return Color(0.8, 0.25, 0.2)
+
+## ШАГ 48: качество ЭКИПИРОВАННОГО предмета (для подкраски/свечения
+## визуала). Серое — пустая строка/«gray». Предмет вне сумки — серое.
+func equipped_quality(slot: String) -> String:
+    var want := equipped_weapon_id if slot == "weapon" else equipped_armor_id
+    if want.is_empty():
+        return ""
+    for it in inventory:
+        if (it as Dictionary).has("item_id") \
+                and String((it as Dictionary)["item_id"]) == want:
+            var q := String((it as Dictionary).get("quality", ""))
+            return "" if q == "gray" else q
+    return ""
+
+## ШАГ 48: визуальный класс ОДЕЯНИЯ на теле (броня/роба из ItemDB).
+func armor_visual_class() -> String:
+    if equipped_armor_id.is_empty():
+        return "none"
+    var kind := ItemDB.garment_visual(equipped_armor_id)
+    if not kind.is_empty():
+        return kind
+    # страховка: броня без таблицы — кожаная накладка цвета по типу
+    var a_type := String(ItemDB.get_item(equipped_armor_id).get("type", ""))
+    return "leather" if a_type == "armor" else "none"
+
+## ШАГ 48: основной цвет одеяния.
+func armor_visual_main() -> Color:
+    if equipped_armor_id.is_empty():
+        return Color(0.45, 0.45, 0.5)
+    return ItemDB.garment_colors(equipped_armor_id)[0]
+
+## ШАГ 48: отделка одеяния (кайма/пряжка/оковка).
+func armor_visual_trim() -> Color:
+    if equipped_armor_id.is_empty():
+        return Color(0.3, 0.3, 0.35)
+    return ItemDB.garment_colors(equipped_armor_id)[1]
 
 # ------------------------------------------------------ смерть NPC (шаг 7)
 

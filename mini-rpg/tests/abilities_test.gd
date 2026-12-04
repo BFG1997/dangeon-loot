@@ -40,6 +40,49 @@ func load_dungeon() -> Node2D:
     await get_tree().process_frame
     return dungeon
 
+
+## ШАГ 54: клетка, у которой вертикаль ВНИЗ длиной dist — чистый пол
+## (для дистанционных проверок: газ/факел/полёт), плюс сама клетка —
+## в широком открытом месте.
+func wide_open_spot_public(d, want := 3) -> Vector2:
+    for scan in range(1200):
+        var t := Vector2i(randi_range(3, DungeonBestiary.MAP_W - 4),
+            randi_range(3, DungeonBestiary.MAP_H - 4))
+        var ok := true
+        for dy in range(-want, want + 1):
+            for dx in range(-want, want + 1):
+                if d._tile_is_solid(d.iso_pos(
+                        Vector2(t + Vector2i(dx, dy)))):
+                    ok = false
+                    break
+            if not ok:
+                break
+        if ok:
+            return d.iso_pos(Vector2(t)) + Vector2(0, 2)
+    return d.player.position
+
+func clear_line_spot(d, dist: float, want := 3) -> Vector2:
+    for scan in range(1200):
+        var t := Vector2i(randi_range(3, DungeonBestiary.MAP_W - 4),
+            randi_range(3, DungeonBestiary.MAP_H - 4))
+        var ok := true
+        for dy in range(-want, want + 1):
+            for dx in range(-want, want + 1):
+                if d._tile_is_solid(d.iso_pos(
+                        Vector2(t + Vector2i(dx, dy)))):
+                    ok = false
+                    break
+            if not ok:
+                break
+        if not ok:
+            continue
+        var c: Vector2 = d.iso_pos(Vector2(t)) + Vector2(0, 2)
+        if d._tile_is_solid(c + Vector2(0, dist)) \
+                or not Combat.line_clear(d, c, c + Vector2(0, dist)):
+            continue
+        return c
+    return d.player.position
+
 func _ready() -> void:
     print("ABILITIES TEST: приёмы Q/пробел у четырёх классов")
     Saves.wipe_all_slots()
@@ -187,7 +230,24 @@ func _ready() -> void:
                 and (other["node"] as Node2D) != (foe["node"] as Node2D):
             other["speed_override"] = 0.0
             (other["node"] as Node2D).position += Vector2(0, -800)
-    dungeon.player.position = (foe["node"] as Node2D).position + Vector2(0, -22)
+    # ШАГ 54: на шаблонных этажах у случайной пары «герой/враг» между
+    # точками может встать колонна — ищем пару клеток с ДОКАЗАННО чистой
+    # линией удара и ставим обоих туда.
+    var barrier_spot := Vector2.INF
+    for spot_scan in range(900):
+        var st := Vector2i(randi_range(2, DungeonBestiary.MAP_W - 3),
+            randi_range(2, DungeonBestiary.MAP_H - 3))
+        if DungeonBestiary.SOLID.contains(String(dungeon._grid[st.y][st.x])):
+            continue
+        var sc: Vector2 = dungeon.iso_pos(Vector2(st)) + Vector2(0, 2)
+        var fc: Vector2 = sc + Vector2(0, 22)
+        if dungeon._tile_is_solid(fc):
+            continue
+        if Combat.line_clear(dungeon, sc, fc):
+            barrier_spot = sc
+            break
+    (foe["node"] as Node2D).position = barrier_spot + Vector2(0, 22)
+    dungeon.player.position = barrier_spot
     # шаг 39: удар не проходит из стены/за стеной — герой должен стоять
     # на свободной точке с прямой видимостью до цели
     for k in range(8):
@@ -299,6 +359,9 @@ func _ready() -> void:
             foe_freeze["aggro"] = false
     var blind_foe := any_foe(dungeon)
     blind_foe["aggro"] = true
+    # ШАГ 54: широкое открытое место — (30,0) от героя обязано быть полом,
+    # иначе врага вернёт «на последнюю позицию пола» и проверка лжёт
+    dungeon.player.position = wide_open_spot_public(dungeon, 3)
     (blind_foe["node"] as Node2D).position = dungeon.player.position + Vector2(30, 0)
     dungeon._on_q_pressed()
     check("пыль слепит врага и сбрасывает агрессию",
@@ -308,7 +371,12 @@ func _ready() -> void:
     await get_tree().create_timer(0.6).timeout
     check("ослеплённый враг не двигается и не атакует",
         (blind_foe["node"] as Node2D).position == blind_pos)
-    # газ: три тика по 15, дальний враг не задет
+    # газ: три тика по 15, дальний враг не задет.
+    # ШАГ 54: героев/врагов ставим ТОЛЬКО на доказанно чистые клетки —
+    # враг, попавший телепортом в стену, возвращается игрой на «последнюю
+    # позицию пола» и выпадает из радиуса облака (лживый ПРОВАЛ тиков).
+    var gas_spot: Vector2 = clear_line_spot(dungeon, 130.0)
+    dungeon.player.position = gas_spot
     var gas1: Dictionary = any_foe(dungeon)
     var gas2: Dictionary = {}
     for gas_scan in dungeon._foes:
@@ -329,7 +397,8 @@ func _ready() -> void:
     (gas1["node"] as Node2D).position = dungeon.player.position + Vector2(0, 24)
     (gas2["node"] as Node2D).position = dungeon.player.position + Vector2(40, 0)
     if not far_foe.is_empty():
-        (far_foe["node"] as Node2D).position = dungeon.player.position + Vector2(0, 120)
+        (far_foe["node"] as Node2D).position = dungeon.player.position \
+            + Vector2(0, 120)
     var far_hp := int(far_foe["hp"]) if not far_foe.is_empty() else 0
     # пыль выше перекорачивала заморозку (слепота 2 с): колдун успел бы
     # отойти от облака до третьего тика — пере-замораживаем участников
@@ -410,6 +479,28 @@ func _ready() -> void:
             break
     check("рядом есть живой враг для прыжка", not leap_foe.is_empty())
     if not leap_foe.is_empty():
+        # ШАГ 54: шаблоны комнат плотнее колоннами — прыжок на восток
+        # (30 px) требует ДОКАЗАННО чистой клетки, иначе полёт блокируется
+        # и проверка «лжёт» на случайном этаже. Ищем клетку с чистым
+        # коридором на восток, переносим туда героя и врага.
+        var leap_tile := Vector2i(-1, -1)
+        for leap_scan in range(600):
+            var lt := Vector2i(randi_range(2, DungeonBestiary.MAP_W - 3),
+                randi_range(2, DungeonBestiary.MAP_H - 3))
+            if DungeonBestiary.SOLID.contains(
+                    String(dungeon._grid[lt.y][lt.x])):
+                continue
+            var lc: Vector2 = dungeon.iso_pos(Vector2(lt)) + Vector2(0, 2)
+            var leap_clear := true
+            for leap_k in range(1, 6):
+                if dungeon._tile_is_solid(lc + Vector2(leap_k * 8.0, 0)):
+                    leap_clear = false
+                    break
+            if leap_clear:
+                leap_tile = lt
+                dungeon.player.position = lc
+                break
+        check("найдена чистая клетка для прыжка", leap_tile.x >= 0)
         (leap_foe["node"] as Node2D).position \
             = dungeon.player.position + Vector2(30, 0)
         dungeon._on_special_pressed()

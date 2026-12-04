@@ -418,6 +418,8 @@ var _bolt_tex: Texture2D
 var _nav_astar: AStar2D = null
 var _nav_w := 0
 var _nav_h := 0
+# шаг 45: A* ГЕРОЯ с весами клеток (HeroNav.build вместе с FoeNav)
+var _hero_astar: AStar2D = null
 # --- шаг 6: заклинание мага и фиксы мигания ---
 var _bolts: Array[Dictionary] = []       # летящие стрелы: {node, dir, left}
 var _spell_cd := 0.0                     # кулдаун каста, сек
@@ -432,6 +434,39 @@ var _special_cd := 0.0                  # кулдаун приёма на пр�
 var _t_cd := 0.0                        # кулдаун приёма T (шаг 20)
 var _sword_rain: Array[Dictionary] = [] # падающие мечи рыцаря (шаг 20)
 var _leap_flight: Dictionary = {}       # полёт варвара на демона (шаг 20)
+## ШАГ 45: управление мышью в стиле Diablo 2 и в хабе (HeroNav) —
+## клик по полу — добежать до точки, удержание — следование за курсором,
+## Shift+ЛКМ — удар на месте (диалоги NPC — как раньше, кликом).
+## ШАГ 46: гибрид — WASD/джойстик рулят ОДНОВРЕМЕННО с мышью без
+## переключения режимов (приоритет у последнего осмысленного ввода;
+## правила — HeroNav._wasd_update). В хабе камера не вращается —
+## экранные оси совпадают с мировыми.
+var _mouse_scheme := true
+var _cmd_mode := ""
+var _cmd_path: Array = []
+var _cmd_goal := Vector2.INF
+var _cmd_foe: Dictionary = {}
+var _cmd_use: Dictionary = {}
+var _cmd_foe_t := 0.0
+var _cmd_foe_hit := false
+var _cmd_hold := false
+var _cmd_hold_t := 0.0
+var _cmd_hold_goal := Vector2.INF
+var _cmd_press_ms := 0
+var _cmd_unreach_t := 0.0
+var _cmd_stuck_t := 0.0
+var _cmd_stuck_pos := Vector2.INF
+var _cmd_stuck_cycles := 0     # шаг 45: тики без продвижения (отмена команды)
+var _cmd_nudge_t := 0.0        # шаг 45: шаг-сдвиг вбок (антизастревание), сек
+var _cmd_nudge_dir := Vector2.ZERO
+var _cmd_nudge_sign := 1       # сторона сдвига (чередуем)
+var _cmd_wp_t := 0.0           # шаг 45: идём к текущей путевой точке, сек
+var _cmd_wp_last := Vector2.INF  # она же (дедлайн точки)
+var _chase_aim := Vector2.INF
+# ШАГ 46: состояние ручного ввода WASD/джойстика (логика — в HeroNav).
+var _wasd_active := false          # сейчас рулит WASD/джойстик (не мышь)
+var _wasd_snapshot := Vector2.INF  # комбинация клавиш в момент клика мыши
+var _wasd_prev_mask := 0           # маска удерживаемых клавиш прошлого кадра
 var _titan_big := false                 # шаг 22: спрайт вырос (гнев титана)
 # --- шаг 32: F-атака оружием, мечи воина и оборотень бомжа ---
 var _f_cd := 0.0                         # кулдаун F-атаки оружия (сек)
@@ -505,6 +540,7 @@ func _ready() -> void:
     _build_npcs()
     _build_doors()
     FoeNav.build(self)   # шаг 39: A* по сетке мира (демон/Королева обходят стены)
+    HeroNav.build(self)  # шаг 45: A* героя (весов клеток; мир — все веса 1)
     _build_player()
     _build_hud()
     _build_joystick()
@@ -974,24 +1010,86 @@ func _on_npc_input(_viewport: Node, event: InputEvent, _shape_idx: int, npc_id: 
 # ------------------------------------------------- удар по клику (шаг 11)
 
 ## Клик ЛКМ по экрану ходьбы (ловится в gui_input контейнера SubViewport).
-## Клик по NPC или двери не бьёт — он открывает диалог/сообщение: точка
-## клика проверяется по тем же прямоугольникам, что и их зоны кликов.
+## ШАГ 45 (Diablo 2): ЛКМ по полу — команда «добежать до точки» (HeroNav),
+## удержание — следование за курсором, Shift+ЛКМ — удар на месте по
+## направлению клика. Клик по NPC/двери по-прежнему открывает диалог:
+## точка клика проверяется по тем же прямоугольникам зон кликов.
 ## The container supplies local SubViewport coordinates. Do not accept the
 ## event here: Area2D picking must still receive pointer interactions.
 func _on_walk_click(event: InputEvent) -> void:
-    if not event is InputEventMouseButton or not event.pressed:
+    if not event is InputEventMouseButton:
         return
-    if _gameplay_input_blocked():
+    var mb := event as InputEventMouseButton
+    if mb.button_index != MOUSE_BUTTON_LEFT:
         return
-    var position := (event as InputEventMouseButton).position
-    var world_pos := _walk_pos_to_world(position)
+    if mb.pressed:
+        _on_lmb_pressed(mb)
+    else:
+        HeroNav.release(self)
+
+func _on_lmb_pressed(mb: InputEventMouseButton) -> void:
+    if _gameplay_input_blocked() or player == null:
+        return
+    # Shift — удар/способность НА МЕСТЕ по направлению клика
+    if Input.is_action_pressed("run"):
+        _try_click_strike(mb.position)
+        return
+    var world_pos := _walk_pos_to_world(mb.position)
     if not world_pos.is_finite():
         return
     # Picking may run later than gui_input. Test geometry before any command,
     # including magic/inventory/interact, so LMB objects always have priority.
-    if event.button_index == MOUSE_BUTTON_LEFT and _point_on_interactive(world_pos):
+    if _point_on_interactive(world_pos):
         return
-    _handle_gameplay_input(event, position)
+    HeroNav.cmd_ground(self, world_pos)
+    HeroNav.press(self)
+
+## Мировая точка под курсором (для следования за курсором при удержании).
+func _mouse_world() -> Vector2:
+    if _walk_view == null or player == null:
+        return Vector2.INF
+    return _walk_pos_to_world(_walk_view.get_mouse_position())
+
+## ШАГ 48: точка прицела для ЛУЧА мага, топора и удара в хабе — КУРСОР
+## (360°), как в данже. Порядок: тестовый _aim_override (симуляция курсора)
+## > мышь; в headless-тестах без мыши — прежний вектор фасинга.
+var _aim_override := Vector2.INF   # только тесты: «куда смотрит курсор»
+
+func _aim_point() -> Vector2:
+    if player == null:
+        return Vector2.INF
+    if _aim_override.is_finite():
+        return _aim_override
+    if Game.under_test(self):
+        return player.position + _facing_vector() * 30.0
+    var m := _mouse_world()
+    if m.is_finite():
+        return m
+    return player.position + _facing_vector() * 30.0
+
+## Вектор прицеливания: от героя к точке прицела (360°); мёртвая зона у
+## самого центра — прежний фасинг (совместимость со старыми тестами).
+func _aim_vector() -> Vector2:
+    if player == null:
+        return _facing_vector()
+    var dir := _aim_point() - player.position
+    if dir.length() < 4.0:
+        return _facing_vector()
+    return dir.normalized()
+
+## ШАГ 48: кисть героя с оружием — откуда выходят снаряды/магия/топор.
+## Рука — на высоте груди; ход по направлению не обнуляет отступ.
+func _weapon_muzzle(dir: Vector2) -> Vector2:
+    return player.position + Vector2(0.0, -13.0) + dir * 5.0
+
+## ШАГ 46: seam для WASD-гибрида HeroNav: в хабе камера не вращается,
+## экранные оси совпадают с мировыми (в данже — поворот против _cam_yaw).
+func _screen_dir_to_world(v: Vector2) -> Vector2:
+    return v
+
+## ШАГ 45: короткий отклик в точке клика — тающее кольцо (не маркер).
+func _spawn_click_marker(pos: Vector2) -> void:
+    StrikeFx.ring(self, _world, pos + Vector2(0, -2), Color(1.0, 0.88, 0.5), 0.85)
 
 func _try_click_strike(view_pos: Vector2) -> void:
     if _dialogue.visible or _inventory_ui.visible or _trade_ui.visible \
@@ -1585,12 +1683,19 @@ func _physics_process(delta: float) -> void:
     var blocked := _dialogue.visible or _inventory_ui.visible \
         or _trade_ui.visible or _player_dead or not _leap_flight.is_empty()
     if not blocked:
-        if _blocked_movement_inputs.is_empty():
-            dir = Input.get_vector("move_left", "move_right", "move_up", "move_down")
-        var joy_vec := _joystick_output()
-        if joy_vec.length() > 0.15:
-            dir = (dir + joy_vec).limit_length(1.0)
-        moving = dir.length() > 0.05
+        # ШАГ 45/46: гибрид — HeroNav разруливает МЫШЬ И WASD/джойстик:
+        # один контроллер, скорость и направление никто не перезаписывает.
+        # WASD работает в любой момент без переключения режимов.
+        if _mouse_scheme:
+            dir = HeroNav.steer(self, delta)
+            moving = dir.length() > 0.05
+        else:
+            if _blocked_movement_inputs.is_empty():
+                dir = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+            var joy_vec := _joystick_output()
+            if joy_vec.length() > 0.15:
+                dir = (dir + joy_vec).limit_length(1.0)
+            moving = dir.length() > 0.05
         # шаг 18: щит воина замедляет шаг; шаг 20: Shift — бег
         # (бег не отменяет штраф щита: под щитом бегать нельзя)
         # шаг 27: во время рывка скорость фиксирована — штрафы щита и
@@ -1606,7 +1711,8 @@ func _physics_process(delta: float) -> void:
                 move_speed *= WEREWOLF_WALK_MULT
             if Game.guard_active:
                 move_speed *= float(Game.ability_info("special").get("speed_mult", 0.5))
-            elif Input.is_action_pressed("run"):
+            elif not _mouse_scheme and Input.is_action_pressed("run"):
+                # Shift в мышиной схеме — атака на месте; бег — только легаси
                 move_speed *= (WEREWOLF_RUN_MULT if Game.werewolf_active
                     else RUN_MULT)
             player.velocity = dir * move_speed
@@ -1620,6 +1726,9 @@ func _physics_process(delta: float) -> void:
             _show_hint(String(COSMOS_DREAD[stage]["hint"]), 5.0)
     else:
         player.velocity = Vector2.ZERO
+        # ШАГ 46: диалог/сумка/торговля/смерть сбрасывают ОБЕ схемы сразу
+        # (маршрут мыши и ручной WASD-ввод)
+        HeroNav.reset_all(self)
     # шаг 33: позиция героя в хабе — в Game (попадёт в сейв; ЗАГРУЗИТЬ
     # вернёт героя сюда, если точка свободна). Пишется каждый кадр —
     # и при ходьбе, и стоя (подсказка/диалог не сбрасывают точку)
@@ -1707,6 +1816,27 @@ func _update_walk_anim(_delta: float, moving: bool, dir: Vector2 = Vector2.ZERO)
     if _player_sprite.animation != anim:
         _player_sprite.play(anim)
 
+## ШАГ 48: разворот плоского спрайта героя в сторону прицела (луч/топор/
+## удар): доминирующая ось вектора задаёт фасинг анимации — «в сторону
+## выстрела» без полного 360°-разворота у 4-стороннего спрайта.
+func _face_sprite_toward(dir: Vector2) -> void:
+    if dir.length() < 0.01:
+        return
+    if absf(dir.x) >= absf(dir.y):
+        _facing = "side"
+        _player_sprite.flip_h = dir.x < 0.0
+    elif dir.y < 0.0:
+        _facing = "up"
+    else:
+        _facing = "down"
+    match _facing:
+        "side":
+            _player_sprite.play("idle_side")
+        "up":
+            _player_sprite.play("idle_up")
+        _:
+            _player_sprite.play("idle_down")
+
 func _update_pointers() -> void:
     if player == null:
         return
@@ -1768,6 +1898,8 @@ func _notification(what: int) -> void:
     if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
         _blocked_movement_inputs.clear()
         _held_movement_inputs.clear()
+        _cmd_hold = false   # ШАГ 45: потеря фокуса — удержание не «бежит» само
+        HeroNav.reset(self)
 
 func _walk_local_position(root_position: Vector2) -> Vector2:
     if _walk_holder == null:
@@ -1776,10 +1908,11 @@ func _walk_local_position(root_position: Vector2) -> Vector2:
     return local if Rect2(Vector2.ZERO, _walk_holder.size).has_point(local) else Vector2.INF
 
 func _unhandled_input(event: InputEvent) -> void:
+    # ШАГ 45: команды мыши приходят ТОЛЬКО через gui_input экрана ходьбы
+    # (движение/атака по клику). Мышь мимо экрана ходьбы (клик по HUD-фону)
+    # не бьёт и не двигает героя; с клавиатуры — как раньше.
     if event is InputEventMouseButton:
-        # Mouse commands inside WalkScreen have exactly one entry: gui_input.
-        if _walk_local_position((event as InputEventMouseButton).position).is_finite():
-            return
+        return
     _handle_gameplay_input(event)
 
 ## Шаг 30: паузу на Escape не открываем поверх чужих окон и экрана смерти.
@@ -1885,7 +2018,10 @@ func _cast_spell() -> void:
         return
     _spell_cd = float(info["cooldown"])
     Sfx.play("bolt")
-    var dir := _facing_vector()
+    # ШАГ 48: залп летит ЗА КУРСОРОМ (360°), герой разворачивается в
+    # сторону выстрела (доминирующая ось плоского спрайта)
+    var dir := _aim_vector()
+    _face_sprite_toward(dir)
     var count := maxi(1, int(info.get("count", 1)))
     var spread := deg_to_rad(float(info.get("spread_deg", 0.0)))
     if count == 1:
@@ -2187,7 +2323,7 @@ func _throw_axe(info: Dictionary) -> void:
         _ability_axe_tex = load(AXE_TEX_PATH)
     var axe := Sprite2D.new()
     axe.texture = _ability_axe_tex
-    axe.position = player.position + Vector2(0, -14)
+    axe.position = _weapon_muzzle(_aim_vector())
     axe.z_index = 10
     # шаг 19: топор несётся со свечением и свистом
     var axe_glow := Sprite2D.new()
@@ -2200,7 +2336,12 @@ func _throw_axe(info: Dictionary) -> void:
     axe.add_child(axe_glow)
     _world.add_child(axe)
     Sfx.play("throw")
-    _bolts.append({"node": axe, "dir": _facing_vector().normalized(),
+    # ШАГ 48: топор летит по КУРСОРУ (360°) из кисти; герой разворачивается
+    # в сторону броска. Прежний вектор фасинга (4 направления) уводил топор
+    # «за спину» при прицеле вбок/вверх.
+    var axe_dir := _aim_vector()
+    _face_sprite_toward(axe_dir)
+    _bolts.append({"node": axe, "dir": axe_dir,
         "left": float(info["range_px"]), "speed": float(info["speed"]),
         "damage": maxi(1, int(round(float(info["damage"])
             * Game.titan_damage_mult()))),
@@ -2587,8 +2728,12 @@ func _cast_f_attack(info: Dictionary) -> void:
         return
     Game.spend_mana(cost)
     _f_cd = maxf(0.1, float(info.get("cooldown", 0.5)))
-    var dir := _facing_vector()
-    DarkCast.fire_attack(self, dir, info)
+    # ШАГ 48: луч/снаряд F-атаки летит за КУРСОРОМ (360°), стартует из кисти;
+    # герой разворачивается в сторону выстрела
+    var dir := _aim_vector()
+    var aim_pt := _aim_point()
+    _face_sprite_toward(dir)
+    DarkCast.fire_attack(self, dir, info, aim_pt)
 
 ## Танцующие мечи воина в мире: крутятся вокруг героя, бьют демона при
 ## касании (в мире враг один — демон, и Королева в финале).
@@ -2819,7 +2964,10 @@ func _strike() -> void:
     _strike_cd = STRIKE_COOLDOWN
     if Game.guard_active:
         _strike_cd *= float(Game.ability_info("special").get("strike_cd_mult", 2.0))
-    var dir := _facing_vector()
+    # ШАГ 48: направление размаха — по КУРСОРУ (360°), не по последнему
+    # движению; герой разворачивается в сторону удара
+    var dir := _aim_vector()
+    _face_sprite_toward(dir)
     var target := _living_npc_in_front(dir)
     var weapon_color := Game.strike_swing_color()
     # шаг 39: обычный удар НЕ проходит сквозь стены — если между героем

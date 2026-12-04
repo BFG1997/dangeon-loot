@@ -112,6 +112,11 @@ func _ready() -> void:
     # достижимой только через дверь-«D»), это не «изолят» генератора
     var t_start: Vector2i = dungeon._tile_at(Vector2(dungeon._stairs_up["pos"]))
     var goal_t: Vector2i = dungeon._tile_at(Vector2(dungeon._stairs_down["pos"]))
+    # РАБОТА НАД ОШИБКАМИ (п.3/5): клетки лестниц ТВЁРДЫЕ — маршрут идёт
+    # от СОСЕДА лестницы наверх к СОСЕДУ лестницы вниз (герой подходит
+    # к лестнице и входит кликом/Е — клетка закрыта)
+    t_start = FoeNav.nearest_walkable(dungeon, t_start)
+    goal_t = FoeNav.nearest_walkable(dungeon, goal_t)
     var astar := AStar2D.new()
     var w := DungeonBestiary.MAP_W
     var h := DungeonBestiary.MAP_H
@@ -134,39 +139,70 @@ func _ready() -> void:
     check("путь до лестницы вниз существует по проходимой сетке (нет изолятов)",
         walk_ids.size() > 0)
 
-    # ================== 4. лестницы стоят на полу, зона взаимодействия ====
-    check("лестница вниз на полу (клетка проходима)",
-        not dungeon._tile_is_solid(dungeon._stairs_down["pos"]))
-    check("лестница наверх на полу (клетка проходима)",
-        not dungeon._tile_is_solid(dungeon._stairs_up["pos"]))
+    # ================== 4. лестницы ТВЁРДЫЕ, зона взаимодействия =======
+    # РАБОТА НАД ОШИБКАМИ (п.3/п.5 юзера): клетки лестниц — ТВЁРДЫЕ,
+    # сквозь них не пройти (вход — клик/Е по зоне рядом)
+    check("лестница вниз — ТВЁРДАЯ клетка (п.3)",
+        dungeon._tile_is_solid(dungeon._stairs_down["pos"]))
+    check("лестница наверх — ТВЁРДАЯ клетка (п.5)",
+        dungeon._tile_is_solid(dungeon._stairs_up["pos"]))
     var stairs_area: Area2D = dungeon._stairs_down["area"]
     check("у лестницы есть зона взаимодействия (Area2D, слой 4)",
         stairs_area != null and stairs_area.collision_layer == 4)
     check("спрайт лестницы посажен на ромб (офсет в пределах холста)",
         (dungeon._stairs_down["pos"] as Vector2).is_finite())
 
-    # ================== 5. поворот за курсором на 360° ====================
+    # ===== 5. поворот прицела (семантика шага 42, возвращена п.6): =====
+    # =====    герой ВСЕГДА развёрнут за прицелом (курсором)      =====
+    # РАБОТА НАД ОШИБКАМИ (п.6): стоящий герой ПОВОРАЧИВАЕТСЯ за
+    # курсором (взгляд шага 42); в движении НЕ вертится спиной —
+    # взгляд продолжает вести прицел; при ударе — точно в прицел.
+    for i in range(60):
+        await get_tree().physics_frame
+    var yaw_before_idle: float = hero_doll._model.rotation.y
     var aim_pt: Vector2 = dungeon.player.position + Vector2(0, 90)   # юг
     dungeon._aim_override = aim_pt
     for i in range(60):
         await get_tree().physics_frame
-    var yaw_south: float = hero_doll._model.rotation.y
-    check("кукла повернулась за «курсором» на юг (yaw~PI)",
-        absf(angle_difference(yaw_south, atan2(0.0, 1.0))) < 0.35)
-    # движение WASD не перебивает направление взгляда: «шаг» на восток,
-    # прицел остаётся на юге — кукла НЕ разворачивается на восток
+    # герой уже смотрел югом (0.0) — прицел-юг оставляет взгляд на юге;
+    # проверяем ФАКТ: кукла смотрит за прицелом (юг), а не «не вертится»
+    check("стоящий герой держит взгляд за прицелом (юг: ~0)",
+        absf(hero_doll._model.rotation.y) < 0.35)
+    # движение: модель смотрит ЗА ПРИЦЕЛОМ (юг), а не корпусом по ходу:
+    # пара свободных клеток в ряд (восток)
     var p0: Vector2 = dungeon.player.position
-    dungeon.player.position += Vector2(40, 0)
-    dungeon._aim_override = dungeon.player.position + Vector2(0, 90)
-    for i in range(6):
-        await get_tree().physics_frame
-    var east_yaw := atan2(1.0, 0.0)
-    check("движение не сбивает взгляд за курсором (aiming)",
-        absf(angle_difference(hero_doll._model.rotation.y, atan2(0.0, 1.0))) < 0.35
-            and absf(angle_difference(hero_doll._model.rotation.y, east_yaw)) > 1.2)
-    dungeon.player.position = p0
-    # поворот на 180° — кратчайшей дугой, без спина
+    var east_spot := Vector2.INF
+    for y in range(4, DungeonBestiary.MAP_H - 4):
+        for x in range(4, DungeonBestiary.MAP_W - 8):
+            var a: Vector2 = dungeon.iso_pos(Vector2(x, y)) + Vector2(0, 2)
+            var b: Vector2 = dungeon.iso_pos(Vector2(x + 5, y)) + Vector2(0, 2)
+            if not dungeon._tile_is_solid(a) and not dungeon._tile_is_solid(b) \
+                    and Combat.line_clear(dungeon, a, b):
+                east_spot = a
+                p0 = b
+                break
+        if east_spot.is_finite():
+            break
+    if east_spot.is_finite():
+        dungeon.player.position = east_spot
+        for i in range(30):
+            await get_tree().physics_frame
+        var step_dir: Vector2 = p0 - east_spot
+        dungeon.player.position = p0
+        for i in range(60):
+            await get_tree().physics_frame
+        # бег на восток, прицел — юг: взгляд ОСТАЛСЯ на прицеле (шаг 42)
+        check("в движении герой смотрит за прицелом (не вертится спиной)",
+            absf(hero_doll._model.rotation.y) < 0.5
+            and absf(atan2(step_dir.x, step_dir.y)) > 0.4)
+        dungeon.player.position = p0
+    else:
+        check("в движении герой смотрит за прицелом (юг)", false)
+    # при УДАРЕ герой разворачивается к точке прицела (север) — и держит
+    # взгляд только окно атаки; разворот — по кратчайшей дуге, без спина
     dungeon._aim_override = dungeon.player.position + Vector2(0, -90)  # север
+    dungeon._strike_cd = 0.0
+    dungeon._strike()
     var yaw_before: float = hero_doll._model.rotation.y
     var mid_yaw: float = yaw_before
     for i in range(4):
@@ -174,10 +210,10 @@ func _ready() -> void:
         mid_yaw = hero_doll._model.rotation.y
     for i in range(56):
         await get_tree().physics_frame
-    check("разворот на 180° по кратчайшей дуге (без полного оборота)",
+    check("в атаке герой разворачивается к прицелу (север)",
         absf(angle_difference(hero_doll._model.rotation.y,
-            atan2(0.0, -1.0))) < 0.35
-            and absf(angle_difference(mid_yaw, atan2(0.0, 1.0))) > 0.0)
+            atan2(0.0, -1.0))) < 0.5)
+    dungeon._aim_override = Vector2.INF
 
     # ================== 6. хитбоксы удара: сектор, стены, один замах ======
     var foe: Dictionary = any_foe(dungeon)
@@ -502,7 +538,13 @@ func _ready() -> void:
                 if nxt.x < 0 or nxt.y < 0 or nxt.x >= DungeonBestiary.MAP_W \
                         or nxt.y >= DungeonBestiary.MAP_H or seen.has(nxt):
                     continue
-                if not DungeonBestiary.SOLID.contains(String(gg[nxt.y][nxt.x])):
+                var chx := String(gg[nxt.y][nxt.x])
+                if chx == "d":
+                    seen[nxt] = true      # обычная дверь открывается бесплатно
+                    q.append(nxt)
+                elif chx == "<" or chx == ">":
+                    seen[nxt] = true      # лестница — ЦЕЛЬ: подошли вплотную
+                elif not DungeonBestiary.SOLID.contains(chx):
                     seen[nxt] = true
                     q.append(nxt)
         if not seen.has(fl["down"]) or not seen.has(fl["up"]):

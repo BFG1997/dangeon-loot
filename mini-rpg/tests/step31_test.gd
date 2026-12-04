@@ -44,6 +44,27 @@ func corpse_foes(d: Node2D) -> Array:
             out.append(foe)
     return out
 
+
+## ШАГ 54: широкое открытое место (все клетки в радиусе 2 — пол): на
+## шаблонных этажах колонны стоят чаще, и контактные проверки «враг
+## рядом» лгут на случайной точке спавна.
+func wide_open_spot(d, want := 2) -> Vector2:
+    for scan in range(1200):
+        var t := Vector2i(randi_range(3, DungeonBestiary.MAP_W - 4),
+            randi_range(3, DungeonBestiary.MAP_H - 4))
+        var ok := true
+        for dy in range(-want, want + 1):
+            for dx in range(-want, want + 1):
+                if d._tile_is_solid(d.iso_pos(
+                        Vector2(t + Vector2i(dx, dy)))):
+                    ok = false
+                    break
+            if not ok:
+                break
+        if ok:
+            return d.iso_pos(Vector2(t)) + Vector2(0, 2)
+    return d.player.position
+
 func _ready() -> void:
     print("STEP31 TEST: Демоноолог и Некромант — призывы, армия, фаза, безумие, зов босса")
     Saves.wipe_all_slots()
@@ -173,7 +194,8 @@ func _ready() -> void:
         # шаг 39: удар врага требует прямой видимости до героя — ставим
         # пару «герой-враг» с чистой линией (случайная стена у спавна
         # гасила проверку перехвата)
-        var hero_pos: Vector2 = d.player.position
+        var hero_pos: Vector2 = wide_open_spot(d)
+        d.player.position = hero_pos
         var foe_off := Vector2.INF
         for off: Vector2 in [Vector2(20, 0), Vector2(-20, 0), Vector2(0, 20),
                 Vector2(0, -20), Vector2(14, 14), Vector2(-14, -14)]:
@@ -263,28 +285,34 @@ func _ready() -> void:
     # фазовый рывок сквозь стены (но не за край карты)
     # шаг 34: проверяем от лестницы спавна (центр стартовой комнаты) —
     # предыдущие проверки могли оставить героя у края карты, где рывок
-    # корректно отказывает; полосу справа расчищаем от колонн-декора
+    # корректно отказывает; полосу по направлению рывка расчищаем
+    # от колонн-декора. ШАГ 36 (изометрия): рывок идёт в МИРОВЫХ
+    # координатах — мировое «вправо» это диагональ сетки (+1,-1),
+    # клетки считаем через _tile_at (map-координаты слоя).
     d2.player.position = (d2._stairs_up as Dictionary)["pos"]
-    var ppos: Vector2i = Vector2i(int(d2.player.position.x / 16.0),
-        int(d2.player.position.y / 16.0))
-    for i in range(1, 5):
-        d2._set_grid_cell(ppos + Vector2i(i, 0), ".")
-        d2._set_grid_cell(ppos + Vector2i(i, 1), ".")
+    var ppos: Vector2i = d2._tile_at(d2.player.position)
+    for k in range(0, 7):
+        for dj in range(-1, 2):
+            var ct := ppos + Vector2i(k, -k + dj)
+            if ct.x > 0 and ct.y > 0 and ct.x < DungeonBestiary.MAP_W - 1 \
+                    and ct.y < DungeonBestiary.MAP_H - 1:
+                d2._set_grid_cell(ct, ".")
     d2._dash_cd = 0.0
     var before: Vector2 = d2.player.position
     var dashed := Combat.start_dash(d2, Vector2.RIGHT)
     await get_tree().process_frame
     if not (dashed and d2.player.position.x > before.x + 40.0 \
             and absf(float(d2._dash_cd) - 2.0) < 0.1):
-        var ft := Vector2i(int(before.x / 16.0), int(before.y / 16.0))
+        var ft: Vector2i = d2._tile_at(before)
         print("    DIAG dashed=", dashed, " before=", before,
             " after=", d2.player.position, " cd=", d2._dash_cd)
-        for i in range(0, 8):
-            var t := ft + Vector2i(i, 0)
-            if t.x >= DungeonBestiary.MAP_W - 1:
+        for k in range(0, 8):
+            var t: Vector2i = ft + Vector2i(k, -k)
+            if t.x >= DungeonBestiary.MAP_W - 1 or t.y < 1:
                 break
             print("      tile ", t, " ch=", d2._grid[t.y][t.x],
-                " solid=", d2._tile_is_solid(Vector2(t.x * 16 + 8, t.y * 16 + 8)))
+                " solid=", d2._tile_is_solid(Vector2(
+                    before.x + k * 16.0 + 8.0, before.y)))
     check("фазовый рывок прошёл сквозь стены (48 px, кулдаун 2 с)",
         dashed and d2.player.position.x > before.x + 40.0
         and absf(float(d2._dash_cd) - 2.0) < 0.1)
@@ -305,8 +333,11 @@ func _ready() -> void:
         var mad1: Dictionary = lv[0]
         var victim: Dictionary = lv[1]
         # сводим их вплотную и снимаем броски/телеграфы
-        (mad1["node"] as Node2D).position = (victim["node"] as Node2D).position \
-            + Vector2(14, 0)
+        # ШАГ 54: пара на широком открытом месте — колонны шаблонов
+        # не должны мешать замаху
+        var duel_pos: Vector2 = wide_open_spot(d2)
+        (victim["node"] as Node2D).position = duel_pos
+        (mad1["node"] as Node2D).position = duel_pos + Vector2(14, 0)
         victim["hp"] = maxi(1, int(victim["max_hp"]))
         Game.restore_mana(100)
         var mana_m := Game.mana
@@ -324,8 +355,8 @@ func _ready() -> void:
         for f in d2._foes:
             if not bool(f.get("dead", false)) and f != mad1:
                 f["stun_until"] = now_ms + 60000
-        var vpos: Vector2 = (victim["node"] as Node2D).position
-        var mpos: Vector2 = vpos + Vector2(14, 0)
+        var vpos: Vector2 = duel_pos
+        var mpos: Vector2 = duel_pos + Vector2(14, 0)
         var mad_dropped := false
         for i in range(260):   # запас на кулдаун атаки и обход стен
             (victim["node"] as Node2D).position = vpos

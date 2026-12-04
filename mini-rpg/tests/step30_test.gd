@@ -19,6 +19,7 @@ func check(name: String, condition: bool) -> void:
 func load_dungeon() -> Node2D:
     var dungeon: Node2D = (load("res://scenes/dungeon/dungeon.tscn") as PackedScene).instantiate()
     add_child(dungeon)
+    dungeon._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().process_frame
     await get_tree().process_frame
     return dungeon
@@ -26,6 +27,7 @@ func load_dungeon() -> Node2D:
 func load_world() -> Node2D:
     var world: Node2D = (load("res://scenes/world/world.tscn") as PackedScene).instantiate()
     add_child(world)
+    world._mouse_scheme = false   # ШАГ 45: легаси-WASD (тест шага <45)
     await get_tree().process_frame
     await get_tree().process_frame
     return world

@@ -155,32 +155,71 @@ func _ready() -> void:
 
     # ---- запертые двери крупнее (HD 0.65 при холсте 2x)
     check("запертые двери на этаже есть", dungeon._doors.size() >= 1)
+    # ШАГ 51/52: двери — ИЗО-СПРАЙТЫ (Sprite2D поверх фасада стены):
+    # полотно-параллелограмм в плоскости фасада, DOOR_ISO_SCALE.
+    for _i in range(12):
+        await get_tree().physics_frame
     if dungeon._doors.size() >= 1:
-        var dspr: Node2D = dungeon._doors[0]["sprite"]
-        check("спрайт двери крупнее (HD 0.65)",
-            absf(dspr.scale.x - dungeon.DOOR_SCALE) < 0.01)
+        var rec0: Dictionary = dungeon._doors[0]
+        var dspr: Node2D = rec0.get("sprite")
+        if dspr == null and rec0.get("prop") != null:
+            dspr = (rec0["prop"] as PropDoll).sprite_node()
+        if dspr != null and dspr is Sprite2D:
+            var dtex: Texture2D = (dspr as Sprite2D).texture
+            check("спрайт двери создан (изо-полотно)",
+                absf((dspr as Sprite2D).scale.x - dungeon.DOOR_ISO_SCALE) < 0.05
+                and dtex != null
+                and String(dtex.resource_path).contains("door_"))
+        else:
+            check("спрайт двери создан", false)
 
-    # ---- лестницы: отдельные спрайты, крупнее (HD 0.75 при холсте 2x)
+    # ---- лестницы (ШАГ 53): «вверх» — ИЗО-СПРАЙТ stairs_up_iso
+    # (5 ступеней + площадка, холст 4x, скейл 0.25); «вниз» — КОЛОДЕЦ
+    # stairs_down_iso (кромка/шахта/марш/свечение) поверх тайла дыры.
     check("лестница вверх зарегистрирована",
         dungeon._stairs_up.has("area") and dungeon._stairs_up["area"] != null)
     check("лестница вниз зарегистрирована",
         dungeon._stairs_down.has("area") and dungeon._stairs_down["area"] != null)
-    var up_tex := _stairs_sprite_tex(dungeon._stairs_up)
-    var down_tex := _stairs_sprite_tex(dungeon._stairs_down)
-    check("лестница вверх — спрайт stairs_up.png",
-        up_tex.ends_with("stairs_up.png"))
-    check("лестница вниз — спрайт stairs_down.png",
-        down_tex.ends_with("stairs_down.png"))
-    var up_spr := _stairs_sprite(dungeon._stairs_up)
-    var down_spr := _stairs_sprite(dungeon._stairs_down)
-    check("спрайты лестниц крупнее (HD 0.75)",
-        up_spr != null and absf(up_spr.scale.x - dungeon.STAIRS_SCALE) < 0.01
-        and down_spr != null and absf(down_spr.scale.x - dungeon.STAIRS_SCALE) < 0.01)
+    var up_iso := false
+    var marker_up: Node2D = null
+    for ch in dungeon._level_root.get_children():
+        # ШАГ 54: лестница вверх сортируется на cy + STAIRS_SORT_DY
+        if ch is Node2D and (ch as Node2D).position.distance_to(
+                dungeon._stairs_up["pos"]) < 6.0:
+            marker_up = ch
+    if marker_up != null:
+        for c in marker_up.get_children():
+            if c is Sprite2D:
+                var t_up: Texture2D = (c as Sprite2D).texture
+                if t_up != null \
+                        and String(t_up.resource_path) \
+                        == dungeon.STAIRS_UP_ISO_TEX:
+                    up_iso = absf((c as Sprite2D).scale.x
+                        - dungeon.STAIRS_UP_ISO_SCALE) < 0.05
+    check("лестница ВВЕРХ — изо-спрайт stairs_up_iso (шаг 53)", up_iso)
+    var down_iso := false
+    var marker_down: Node2D = null
+    for ch in dungeon._level_root.get_children():
+        if ch is Node2D and (ch as Node2D).position.distance_to(
+                dungeon._stairs_down["pos"]) < 6.0:
+            marker_down = ch
+    if marker_down != null:
+        for c in marker_down.get_children():
+            if c is Sprite2D:
+                var t_dn: Texture2D = (c as Sprite2D).texture
+                if t_dn != null \
+                        and String(t_dn.resource_path) \
+                        == dungeon.STAIRS_DOWN_ISO_TEX:
+                    down_iso = absf((c as Sprite2D).scale.x
+                        - dungeon.STAIRS_DOWN_ISO_SCALE) < 0.05
+    check("лестница ВНИЗ — изо-спрайт колодца stairs_down_iso (шаг 53)",
+        down_iso)
+    check("лестница ВНИЗ — тайл ДЫРЫ атласа (ряд 26)",
+        dungeon._tile_coord(">", 0, 0) == dungeon.TILE_HOLE)
 
-    # ---- спец-тайлы атласа на прежних координатах
-    check("спец-тайлы на месте (лестницы/выход/колонна/кости/паутина/кровь)",
+    # ---- спец-тайлы атласа на прежних координатах (кроме «>» — дыра)
+    check("спец-тайлы на месте (лестница вверх/выход/колонна/декор)",
         dungeon._tile_coord("<", 0, 0) == Vector2i(0, 2)
-        and dungeon._tile_coord(">", 0, 0) == Vector2i(1, 2)
         and dungeon._tile_coord("X", 0, 0) == Vector2i(2, 2)
         and dungeon._tile_coord("o", 0, 0) == Vector2i(1, 0)
         and dungeon._tile_coord("b", 0, 0) == Vector2i(3, 1)

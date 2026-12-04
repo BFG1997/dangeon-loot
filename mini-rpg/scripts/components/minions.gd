@@ -17,8 +17,12 @@ extends RefCounted
 
 const FOLLOW_DIST := 26.0     # строй: дистанция около героя
 const CHASE_RANGE := 150.0    # радиус, в котором союзник сам видит врага
-const TELEPORT_DIST := 240.0  # отстал дальше — телепорт к герою
+const TELEPORT_DIST := 240.0  # отстал дальше И пути нет — телепорт к герою
 const ALLY_IFRAMES_MS := 350  # мигание после получения урона (мс)
+# ШАГ 47: антизастревание союзника (как у героя, шаг 45)
+const STUCK_ACC := 0.3        # сек без продвижения — считаем «застрял»
+const STUCK_MIN_MOVE := 1.0   # меньше такого пути за тик — продвижения нет
+const NUDGE_T := 0.3          # длительность шага-сдвига вбок, сек
 
 ## Смещения строя вокруг героя (по индексу союзника).
 const RALLY_OFFSETS := [
@@ -231,6 +235,20 @@ static func update_allies(host, delta: float) -> void:
             ally["flash_until"] = 0
             spr.modulate = ally_tint(ally)
         ally["atk_cd"] = maxf(0.0, float(ally["atk_cd"]) - delta)
+        # ШАГ 47: страховка «в стене» — как у врагов: пока центр на полу,
+        # позиция подтверждается; иначе возврат на последнюю подтверждённую,
+        # иначе ближайшая валидная точка. Союзник не остаётся вползшим в стену.
+        if FoeNav.walkable(host, FoeNav.tile_of(host, node.position)):
+            ally["last_good"] = node.position
+        elif ally.has("last_good") \
+                        and FoeNav.walkable(host,
+                        FoeNav.tile_of(host, ally["last_good"])):
+            node.position = ally["last_good"]
+        else:
+            var fix: Vector2 = FoeNav.free_spot_near(host, node.position)
+            if fix.is_finite():
+                node.position = fix
+                ally["last_good"] = node.position
         var target := nearest_enemy(host, node.position, CHASE_RANGE)
         if target.is_empty():
             follow_hero(host, ally, delta)
@@ -240,7 +258,10 @@ static func update_allies(host, delta: float) -> void:
         var dist := to.length()
         var reach := float(ally["attack_range"])
         if dist > reach * 0.8:
-            move_ally(host, node, to.normalized(), float(ally["speed"]), delta)
+            # ШАГ 47: к цели за стеной союзник идёт ПО ПУТИ A* (обход стен),
+            # как враги; при прямой видимости — прежний прямой шаг.
+            ally_move_smart(host, ally, node, tnode.position,
+                float(ally["speed"]), delta)
             anim_for(spr, to)
         else:
             spr.play("idle_down")
@@ -266,10 +287,22 @@ static func follow_hero(host, ally: Dictionary, delta: float) -> void:
     var home := rally_pos(host, host._minions.find(ally))
     var to := home - node.position
     if to.length() > TELEPORT_DIST:
-        node.position = home   # отстал сильно — возвращается мгновенно
-        return
+        # ШАГ 47: телепорт догоняет только когда пути НЕТ (заперт/за стеной
+        # без прохода); есть путь — союзник ДОХОДИТ по маршруту, как враг.
+        var p: Array = FoeNav.find_path(host, node.position, home)
+        if p.is_empty():
+            var spot: Vector2 = FoeNav.free_spot_near(host, home)
+            node.position = spot if spot.is_finite() else home
+            ally.erase("path")
+            return
+    # ШАГ 47: слот строя у стены может быть недостижим (герой стоит к ней
+    # вплотную) — тогда цель смещается на самого героя (он всегда на полу).
+    if not FoeNav.walkable(host, FoeNav.tile_of(host, home)) \
+            and host.player != null:
+        home = (host.player as Node2D).position
+        to = home - node.position
     if to.length() > FOLLOW_DIST * 0.7:
-        move_ally(host, node, to.normalized(), float(ally["speed"]), delta)
+        ally_move_smart(host, ally, node, home, float(ally["speed"]), delta)
         anim_for(spr, to)
     else:
         spr.play("idle_down")
@@ -282,6 +315,69 @@ static func move_ally(host, node: Node2D, dirv: Vector2, speed: float,
     if dirv == Vector2.ZERO or speed <= 0.0:
         return
     FoeNav.slide_move(host, node, dirv, speed * delta)
+
+## ШАГ 47: умное движение союзника к цели. Прямая видимость — прямой шаг
+## со скольжением; между союзником и целью стена — маршрут A* по сетке
+## (как у врагов): союзник ОБХОДИТ стену, а не скребётся об её фасад.
+## Путь пересчитывается по таймеру REPATH_TICK и при уходе цели
+## (REPATH_SLIP); пути нет — союзник стоит и не «пилит» стену.
+## Антизастревание (как у героя, шаг 45): нет продвижения 0.3 с при живой
+## команде — короткий шаг ПЕРПЕНДИКУЛЯРНО курсу (стороны чередуются)
+## даёт скольжению тангенциальную составляющую и выталкивает из ниши
+## между ромбами стен; застрявший путь сбрасывается на пересчёт.
+static func ally_move_smart(host, ally: Dictionary, node: Node2D,
+        goal: Vector2, speed: float, delta: float) -> void:
+    var dirv := goal - node.position
+    if Combat.line_clear(host, node.position, goal):
+        ally.erase("path")   # прямая видимость вернулась — маршрут не нужен
+    else:
+        ally["path_t"] = maxf(0.0, float(ally.get("path_t", 0.0)) - delta)
+        var path: Array = ally.get("path", [])
+        var path_goal: Vector2 = ally.get("path_goal", Vector2.INF)
+        if path.is_empty() or float(ally["path_t"]) <= 0.0 \
+                        or (path_goal.is_finite() and path_goal.distance_to(goal)
+                        > FoeNav.REPATH_SLIP):
+            path = FoeNav.find_path(host, node.position, goal)
+            ally["path"] = path
+            ally["path_goal"] = goal
+            ally["path_t"] = FoeNav.REPATH_TICK
+        if path.is_empty():
+            return   # цель недостижима (за стеной без прохода) — стоим
+        var wp: Vector2 = path[0]
+        dirv = wp - node.position
+        if dirv.length() < 0.5:
+            path.remove_at(0)
+            if path.is_empty():
+                return
+            wp = path[0]
+            dirv = wp - node.position
+    if dirv.length() < 0.001:
+        return
+    var dir_n := dirv.normalized()
+    # ---- антизастревание: копим время «без продвижения», дёргаем вбок ----
+    var acc: float = float(ally.get("stuck_acc", 0.0)) + delta
+    var last: Vector2 = ally.get("stuck_pos", node.position)
+    if acc >= STUCK_ACC:
+        acc = 0.0
+        ally["stuck_pos"] = node.position
+        if node.position.distance_to(last) < STUCK_MIN_MOVE:
+            ally["nudge_sign"] = -int(ally.get("nudge_sign", 1))
+            ally["nudge_t"] = NUDGE_T
+            ally.erase("path")   # застрявший маршрут — на пересчёт
+            ally["path_t"] = 0.0
+    ally["stuck_acc"] = acc
+    if float(ally.get("nudge_t", 0.0)) > 0.0:
+        ally["nudge_t"] = float(ally["nudge_t"]) - delta
+        var perp := Vector2(-dir_n.y, dir_n.x) * float(ally.get("nudge_sign", 1))
+        move_ally(host, node, perp, speed, delta)
+        return
+    # обычный шаг: не длиннее остатка до точки цели — не перелетаем её
+    var step_len: float = minf(speed * delta, dirv.length())
+    move_ally(host, node, dir_n, step_len / maxf(delta, 0.0001), delta)
+    if not ally.get("path", []).is_empty():
+        var wp0: Vector2 = ally["path"][0]
+        if node.position.distance_to(wp0) <= FoeNav.WAYPOINT_EPS:
+            ally["path"].remove_at(0)
 
 static func anim_for(spr, to: Vector2) -> void:
     if absf(to.x) >= absf(to.y):

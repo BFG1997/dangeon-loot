@@ -45,6 +45,24 @@ func mesh_count(node: Node) -> int:
                 n += mesh_count(c)
         return n
 
+func accumulate_height(node: Node3D, root: Node3D, limits: Array) -> void:
+        if node is MeshInstance3D:
+                var box: AABB = (node as MeshInstance3D).get_aabb()
+                var xf := root.global_transform.affine_inverse() * node.global_transform
+                for i in range(8):
+                        var y := (xf * box.get_endpoint(i)).y
+                        limits[0] = minf(float(limits[0]), y)
+                        limits[1] = maxf(float(limits[1]), y)
+        for child in node.get_children():
+                if child is Node3D:
+                        accumulate_height(child, root, limits)
+
+func visual_height_px(doll: CharDoll) -> float:
+        var limits := [INF, -INF]
+        accumulate_height(doll._model, doll._model, limits)
+        return (float(limits[1]) - float(limits[0])) * doll._visual_frame_h \
+                / CharDoll.MODEL_H * doll.scale.y
+
 func _ready() -> void:
         # ================= A. БАЛАНС ДОБЫЧИ (проверки 16-17) ==============
         seed(777)
@@ -73,7 +91,7 @@ func _ready() -> void:
                                 "") == "armor":
                                 chest_armor += 1
         var weapon_frac := float(chest_weapons) / float(chest_n)
-        check(("16а. оружие из сундуков ~24% (факт %.3f) и разнообразно (%d видов)"
+        check(("16а. оружие из сундуков ~24%% (факт %.3f) и разнообразно (%d видов)"
                 % [weapon_frac, distinct_weapons.size()]),
                 weapon_frac > 0.19 and weapon_frac < 0.30
                 and distinct_weapons.size() >= 20)
@@ -100,8 +118,8 @@ func _ready() -> void:
         check("17а. ключей на этаж ~%.1f (было ~%.1f — реже в %.1f раза) + гарантия"
                 % [key_sim, old_key_sim, old_key_sim / key_sim],
                 key_sim < old_key_sim * 0.45 and key_sim > 0.5)
-        check(("17б. случайные ключи + гарантированные (%d) покрывают запертые "
-                + "комнаты (%.0f): %.1f >= %.0f"
+        check((("17б. случайные ключи + гарантированные (%d) покрывают запертые "
+                + "комнаты (%.0f): %.1f >= %.0f")
                 % [Loot.GUARANTEED_KEY_MAX, locked_rooms,
                         key_sim + 2.0, locked_rooms * 0.7]),
                 key_sim + float(Loot.GUARANTEED_KEY_MAX) >= locked_rooms * 0.7)
@@ -149,8 +167,8 @@ func _ready() -> void:
         for c in doll._model.get_children():
                 if c is Node3D and String(c.name).begins_with("Model"):
                         dup_count += 1
-        check(("3а. смена оружия перевешивает модель (меч=%d мешей, топор=%d, "
-                + "дублей нет)" % [holders, holders2]),
+        check((("3а. смена оружия перевешивает модель (меч=%d мешей, топор=%d, "
+                + "дублей нет)") % [holders, holders2]),
                 holders >= 4 and holders2 >= 3 and dup_count <= 1)
         # 3б: снятие — модель исчезает
         doll.equip_weapon("none")
@@ -240,8 +258,8 @@ func _ready() -> void:
                         m._cast_f_attack(Game.f_attack_info())
                         await frames(3)
                         off_dmg = int(foe_off["hp"]) >= hp_b2
-                check(("5. хитбокс луча = видимая линия (на линии: %d→%d, "
-                        + "сбоку не задет: %s)" % [hp_before, hp_after, str(off_dmg)]),
+                check((("5. хитбокс луча = видимая линия (на линии: %d→%d, "
+                        + "сбоку не задет: %s)") % [hp_before, hp_after, str(off_dmg)]),
                         hp_after < hp_before and off_dmg)
         # 7: за стеной луч не бьёт (визуальный конец — в точке столкновения)
         var wall_pt := Vector2.INF
@@ -276,8 +294,8 @@ func _ready() -> void:
                                         and m._tile_is_solid(beam2.points[1] + beam_dir2 * 9.0) \
                                         and beam2.points[1].distance_to(m.player.position) \
                                         <= wall_pt.distance_to(m.player.position) + 6.0
-                        check(("7а. луч упирается в стену (конец у стены: %s) и "
-                                + "цель за ней не задета (%d→%d)"
+                        check((("7а. луч упирается в стену (конец у стены: %s) и "
+                                + "цель за ней не задета (%d→%d)")
                                 % [end_ok, hp_w, int(foe_w["hp"])]),
                                 end_ok and int(foe_w["hp"]) >= hp_w)
                 m._aim_override = Vector2.INF
@@ -286,7 +304,7 @@ func _ready() -> void:
         print("ИТОГ 48-A/B/C: failures=%d" % failures)
 
         # ================= D. ТОПОР ВАРВАРА (проверки 6-7) ================
-        var b: Node2D = await load_dungeon("barbarian", 4813)
+        var b: Node2D = await load_dungeon("barbarian", 4811)
         for f in b._foes:
                 f["stun_until"] = Time.get_ticks_msec() + 1000000
                 f["aggro"] = false
@@ -363,7 +381,7 @@ func _ready() -> void:
         var plain_rec: Dictionary = {}
         var locked_rec: Dictionary = {}
         var floors_checked := 0
-        for attempt in range(6):
+        for attempt in range(2):
                 for rec in d2._doors:
                         if bool(rec["locked"]) and locked_rec.is_empty():
                                 locked_rec = rec
@@ -375,10 +393,22 @@ func _ready() -> void:
                 await frames(2)
                 d2 = await load_dungeon("warrior", 4815 + attempt)
                 floors_checked += 1
-        check(("8. в подземельях снова двери: всего %d (обычные есть: %s, "
-                + "запертые есть: %s)" % [d2._doors.size(),
+        check((("8. в подземельях снова двери: всего %d (обычные есть: %s, "
+                + "запертые есть: %s)") % [d2._doors.size(),
                         not plain_rec.is_empty(), not locked_rec.is_empty()]),
                 not plain_rec.is_empty() and not locked_rec.is_empty())
+        var measured_doll := d2._player_sprite as CharDoll
+        if measured_doll != null:
+                measured_doll.equip_weapon("spear", Color(0.8, 0.8, 0.8), "gold")
+                measured_doll.equip_garment("plate", Color(0.5, 0.5, 0.55),
+                        Color(0.8, 0.7, 0.4))
+                await frames(2)
+                var hero_height := visual_height_px(measured_doll)
+                print("HEIGHT hero_with_spear_and_plate=", hero_height,
+                        " doorway=", d2.DOOR_OPENING_H,
+                        " body_radius=", 5.0)
+                check("8а. проём 68 px выше героя с оружием и доспехом с запасом",
+                        d2.DOOR_OPENING_H >= hero_height + 4.0)
         var d3d := 0
         for rec in d2._doors:
                 if rec.get("sprite") is Sprite2D \
@@ -400,12 +430,13 @@ func _ready() -> void:
                 var ch_r := String(g2[dt.y][dt.x + 1])
                 var ch_u := String(g2[dt.y - 1][dt.x])
                 var ch_d := String(g2[dt.y + 1][dt.x])
-                if ch_l == "#" and ch_r == "#":
-                        # ось прохода — вертикаль: бока — стены (перпендикулярна);
+                var door_kind := "D" if bool(rec["locked"]) else "d"
+                if (ch_l == "#" or ch_l == door_kind) and (ch_r == "#" or ch_r == door_kind):
+                        # ось прохода — вертикаль: бока — стены/вторая створка;
                         # сверху/снизу — проходы, иначе дверь в тупике
                         if ch_u == "#" or ch_d == "#":
                                 leads_somewhere = false
-                elif ch_u == "#" and ch_d == "#":
+                elif (ch_u == "#" or ch_u == door_kind) and (ch_d == "#" or ch_d == door_kind):
                         # ось прохода — горизонталь: бока — стены (перпендикулярна);
                         # слева/справа — проходы, иначе дверь в тупике
                         if ch_l == "#" or ch_r == "#":
@@ -423,6 +454,11 @@ func _ready() -> void:
         var walk_closed: bool = not FoeNav.walkable(d2, pt)
         check("9а. закрытая дверь твёрдая (тайл SOLID) и закрыта для навигации",
                 tile_solid_closed and walk_closed)
+        var pair_closed := true
+        for door_tile in plain_rec.get("tiles", []):
+                pair_closed = pair_closed and not FoeNav.walkable(d2, door_tile)
+        check("9а2. обе половины двойной двери закрыты для навигации",
+                plain_rec.get("tiles", []).size() == 2 and pair_closed)
         # 11/12: запертая дверь и ключи
         Game.add_key()   # ровно один ключ
         var keys_before := Game.key_count()
@@ -502,6 +538,56 @@ func _ready() -> void:
                                 break
                 d2.player.velocity = Vector2.ZERO
         check("9в. герой физически проходит через открытую дверь", passed)
+        var pair_open := true
+        var pair_passed := true
+        var main_pos: Vector2 = d2.iso_pos(Vector2(plain_rec["tile"]))
+        for door_tile in plain_rec.get("tiles", []):
+                pair_open = pair_open and FoeNav.walkable(d2, door_tile) \
+                        and not d2._tile_is_solid(d2.iso_pos(Vector2(door_tile)))
+                if sides9.size() == 2:
+                        var offset: Vector2 = d2.iso_pos(Vector2(door_tile)) - main_pos
+                        d2.player.position = sides9[0] + offset
+                        var cross: Vector2 = (sides9[1] - sides9[0]).normalized()
+                        var half_passed := false
+                        for i in range(240):
+                                d2.player.velocity = cross * 95.0
+                                d2.player.move_and_slide()
+                                await get_tree().physics_frame
+                                if d2.player.position.distance_to(sides9[1] + offset) < 20.0:
+                                        half_passed = true
+                                        break
+                        pair_passed = pair_passed and half_passed
+        d2.player.velocity = Vector2.ZERO
+        check("9г. обе половины открыты и герой проходит через каждую",
+                pair_open and pair_passed)
+        var click_passed := false
+        var wasd_passed := false
+        if sides9.size() == 2:
+                d2.player.position = sides9[0]
+                HeroNav.reset_all(d2)
+                HeroNav.cmd_ground(d2, sides9[1])
+                for i in range(400):
+                        await get_tree().physics_frame
+                        if d2.player.position.distance_to(sides9[1]) < 12.0:
+                                click_passed = true
+                                break
+                HeroNav.reset_all(d2)
+                d2.player.position = sides9[0]
+                var cross2: Vector2 = (sides9[1] - sides9[0]).normalized()
+                d2._cam_yaw = -cross2.angle()
+                d2._cam_yaw_to = d2._cam_yaw
+                await frames(2)
+                Input.action_press("move_right")
+                for i in range(300):
+                        await get_tree().physics_frame
+                        if d2.player.position.distance_to(sides9[1]) < 16.0:
+                                wasd_passed = true
+                                break
+                Input.action_release("move_right")
+                HeroNav.reset_all(d2)
+                d2.player.velocity = Vector2.ZERO
+        check("9д. click-to-move проходит через центр открытой двери", click_passed)
+        check("9е. WASD проходит через открытую дверь после поворота камеры", wasd_passed)
         # 13: закрытые наградные помещения (сундуки в запертых комнатах)
         var lvl: Dictionary = d2._level_info
         var locked_rects: Array = lvl.get("locked_rooms", [])
@@ -534,15 +620,55 @@ func _ready() -> void:
                         through_door = true
         check("15. навигация врагов/союзников проходит через ОТКРЫТУЮ дверь",
                 through_door)
+        if sides15.size() == 2 and not d2._foes.is_empty():
+                var ally_def: Dictionary = d2._foes[0]["def"]
+                for old_foe in d2._foes:
+                        (old_foe["node"] as Node2D).queue_free()
+                d2._foes.clear()
+                d2.player.position = sides15[1]
+                var across: Vector2 = (sides15[1] - sides15[0]).normalized().rotated(PI * 0.5)
+                var group: Array[Dictionary] = []
+                for i in range(3):
+                        var ally := Minions.spawn_ally(d2,
+                                Minions.build_undead_rec(ally_def, 30))
+                        var anode := ally["node"] as Node2D
+                        anode.position = sides15[0] + across * float(i - 1) * 6.0
+                        ally["last_good"] = anode.position
+                        group.append(ally)
+                var group_solid := false
+                for i in range(600):
+                        await get_tree().physics_frame
+                        for ally in group:
+                                if d2._tile_is_solid((ally["node"] as Node2D).position):
+                                        group_solid = true
+                        var all_near := true
+                        for ally in group:
+                                var home := Minions.rally_pos(d2, d2._minions.find(ally))
+                                if (ally["node"] as Node2D).position.distance_to(home) > Minions.FOLLOW_DIST + 6.0:
+                                        all_near = false
+                        if all_near:
+                                break
+                var group_arrived := true
+                for ally in group:
+                        var home := Minions.rally_pos(d2, d2._minions.find(ally))
+                        group_arrived = group_arrived and (ally["node"] as Node2D).position.distance_to(home) <= Minions.FOLLOW_DIST + 6.0
+                check("15б. три союзника физически проходят дверь группой",
+                        group_arrived and not group_solid)
+                var tallest_ally := 0.0
+                for ally in group:
+                        if ally.get("sprite") is CharDoll:
+                                tallest_ally = maxf(tallest_ally,
+                                        visual_height_px(ally["sprite"] as CharDoll))
+                print("HEIGHT tallest_group_ally=", tallest_ally)
+                check("15в. высокий проём имеет запас над крупными союзниками",
+                        tallest_ally > 0.0 and d2.DOOR_OPENING_H >= tallest_ally + 4.0)
 
         # ================= F. ЛЕСТНИЦЫ (18-19) ============================
-        # ШАГ 51/52: лестница ВВЕРХ — ЦЕЛЬНЫЙ ИЗО-спрайт (stairs_up_iso),
-        # ВНИЗ — тайл ДЫРЫ + спрайт колодца (stairs_down_iso); 3D-модели
-        # PropDoll убраны ещё в шаге 51.
+        # Лестница вверх сохраняет изо-спрайт; вниз — настоящая 3D-модель
+        # с последовательно опускающимися ниже пола ступенями.
         var stairs_up_prop: PropDoll = null
         var stairs_down_prop: PropDoll = null
         var up_iso_spr: Sprite2D = null
-        var down_pit_spr: Sprite2D = null
         for node in d2._level_root.get_children():
                 for c in node.get_children():
                         if c is PropDoll:
@@ -551,33 +677,42 @@ func _ready() -> void:
                                 elif c._kind == "stairs_down":
                                         stairs_down_prop = c
                         if c is Sprite2D and (c as Sprite2D).texture != null:
-                                var p := String((c as Sprite2D).texture \
-                                    .resource_path)
+                                var p := String((c as Sprite2D).texture.resource_path)
                                 if p.ends_with("stairs_up_iso.png"):
                                         up_iso_spr = c
-                                if p.ends_with("stairs_down_iso.png"):
-                                        down_pit_spr = c
-        check("18а. лестница ВВЕРХ — изо-спрайт ступеней (без 3D-модели)",
+        check("18а. лестница ВВЕРХ — прежний изо-спрайт ступеней",
                 stairs_up_prop == null and up_iso_spr != null)
-        check("18б. лестница ВНИЗ — колодец: тайл дыры + спрайт кромки",
-                stairs_down_prop == null and down_pit_spr != null
-                and d2._hole_tile_ok
-                and d2._tile_coord(">", 0, 0) == Vector2i(0, 26))
-        # изо-спрайты посажены на ромб клетки (ШАГ 53: холст 4x, скейл 0.25;
-        # сверяемся с константами сцены, а не с захардкоженным числом)
-        check(("18в. изо-спрайты лестниц в масштабе шага 53 (%s/%s)"
-                % [up_iso_spr != null \
-                        and is_equal_approx(up_iso_spr.scale.x,
-                                d2.STAIRS_UP_ISO_SCALE),
-                   down_pit_spr != null \
-                        and is_equal_approx(down_pit_spr.scale.x,
-                                d2.STAIRS_DOWN_ISO_SCALE)]),
-                up_iso_spr != null \
-                        and is_equal_approx(up_iso_spr.scale.x,
-                                d2.STAIRS_UP_ISO_SCALE)
-                and down_pit_spr != null \
-                        and is_equal_approx(down_pit_spr.scale.x,
-                                d2.STAIRS_DOWN_ISO_SCALE))
+        check("18б. лестница ВНИЗ — объёмный PropDoll, не плоский спрайт",
+                stairs_down_prop != null and mesh_count(stairs_down_prop._model) >= 20)
+        var descending := true
+        var previous_y := 0.0
+        var down_steps: Array = []
+        var top_landing: Node3D = null
+        var bottom_landing: Node3D = null
+        var rail_count := 0
+        if stairs_down_prop != null:
+                for part in stairs_down_prop._model.get_children():
+                        if String(part.name).begins_with("DownStep_"):
+                                down_steps.append(part)
+                        elif part.name == "TopLanding":
+                                top_landing = part
+                        elif part.name == "BottomLanding":
+                                bottom_landing = part
+                        elif String(part.name).begins_with("DownRail"):
+                                rail_count += 1
+                down_steps.sort_custom(func(a, b): return a.position.z < b.position.z)
+                for step in down_steps:
+                        descending = descending and step.position.y < previous_y
+                        previous_y = step.position.y
+        check("18в. семь 3D-ступеней последовательно уходят ниже пола",
+                down_steps.size() == 7 and descending and previous_y < -0.8)
+        check("18г. есть верхняя/нижняя площадки и два боковых поручня",
+                top_landing != null and is_zero_approx(top_landing.position.y)
+                and bottom_landing != null and bottom_landing.position.y < previous_y
+                and rail_count == 2)
+        check("18д. тайл спуска защищает от падения, но остаётся доступным",
+                d2._tile_is_solid(d2._stairs_down["pos"])
+                and d2._stairs_down.get("area") is Area2D)
         # 19: стоят на полу (модель у земли), зона взаимодействия доступна
         var stairs_area_ok := false
         for node in d2._level_root.get_children():

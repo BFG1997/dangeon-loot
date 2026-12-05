@@ -486,11 +486,10 @@ var _death_layer: CanvasLayer = null
 var _player_flash_tween: Tween
 ## Шаг 41: вращение камеры зажатым КОЛЕСИКОМ мыши — орбита вокруг героя.
 var _cam_drag := false               # колесо зажато — тянем вращение
-var _cam_yaw := 0.0                  # текущий угол камеры (рад, вокруг игрока)
-var _cam_yaw_to := 0.0               # целевой угол — плавный доворот
+var _cam_yaw := 0.0                  # горизонтальный азимут вокруг camera pivot
+var _cam_yaw_to := 0.0               # совместимость с тестами; инерции нет
 var _cam_anchor := Vector2.ZERO       # плавный анкер камеры (быв. smoothing)
 const CAM_ROT_SENS := 0.0042         # рад на пиксель горизонтали мыши
-const CAM_ROT_RATE := 9.0            # скорость доворота, рад/сек
 ## Шаг 41: синхронизация урона с АКТИВНОЙ фазой замаха куклы — удар
 ## «навис» и обрушивается в момент замаха, а не мгновенно по кнопке.
 var _pending_strike := {}            # {"dir": Vector2, "left": сек, ...}
@@ -512,10 +511,8 @@ var _shake_phase := 0.0                   # фаза синусоиды теку
 var _shake_t := 0.0                       # время текущей тряски (для синуса)
 var _leap_flight: Dictionary = {}         # полёт варвара на врага (T)
 
-## ШАГ 45 (поля маршрута мыши — история шага; после снятия клик-движения
-## используются только тестами). _mouse_scheme — поле-совместимость для
-## тестов шагов <45 (они присваивают false — семантика и так одна, шаг 42).
-var _mouse_scheme := false
+## WASD и мышь работают одновременно через единый контроллер HeroNav.
+var _mouse_scheme := true
 var _cmd_mode := ""          # "" | "move" | "foe" | "use" — текущая команда
 var _cmd_path: Array = []    # мировые путевые точки команды
 var _cmd_goal := Vector2.INF
@@ -770,7 +767,8 @@ func _load_floor(floor_num: int) -> void:
             else Vector2i(DungeonBestiary.MAP_W / 2, 10))
 
     _build_player(level["spawn"])
-    FoeNav.build(self)   # шаг 39: A* по текущей сетке этажа
+    FoeNav.build(self)
+    HeroNav.build(self)
     _update_progress_label()
     _show_floor_intro(boss_present)
 
@@ -785,8 +783,10 @@ func _clear_level() -> void:
     _bolts.clear()
     _foe_bolts.clear()
     _foes.clear()
-    _pending_strike = {}   # шаг 41: незавершённый замах не переживает этаж
-    _lmb_held = false   # удержание ЛКМ не переживает этаж
+    _pending_strike = {}
+    _lmb_held = false
+    _cam_drag = false
+    HeroNav.reset_all(self)
     _boss_hostile = false
     _boss_dialog_done = false
     _boss_defeated_here = false
@@ -1260,18 +1260,9 @@ func _flat_stairs_sprite(method: String) -> Sprite2D:
             else PORTAL_ISO_OFF)
     return flat
 
-## ШАГ 51: ИЗО-спрайт лестницы «вверх» (stairs_up_iso.png).
-## ШАГ 53: ПЕРЕРИСОВКА «лучше и качественнее» (tools/gen_stairs_step53.py):
-## холст 4x (288x248, скейл 0.25 -> мир 72x62), супер-сэмплинг SS=3,
-## процедурный камень (fbm-шум + кладка + трещины + AO), 5 ступеней +
-## площадка с ярким холодным проёмом, порог-плита у основания, бордюры,
-## контактная тень, световой луч на ступени, тёмный контур силуэта.
-## Базовая проступь (центр холста (48,196)) посажена ЦЕНТРОМ на ромб
-## клетки: оффсет (24,-18) компенсирует её смещение от центра холста.
-## Лестница «вниз» — КОЛОДЕЦ (холст 168x136, скейл 0.25 -> мир 42x34):
-## светлая кромка из отдельных нависающих камней, тёмная шахта с кладкой,
-## марш из 5 проступей, уходящих вдоль нижней грани к фиолетовому
-## свечению бездны (поверх тайла дыры TILE_HOLE).
+## ШАГ 51: изо-спрайт лестницы «вверх». Лестница «вниз» использует
+## настоящую 3D-геометрию PropDoll; этот растровый колодец остаётся только
+## аварийным вариантом при переполнении слотов общей диорамы.
 const STAIRS_UP_ISO_TEX := "res://assets/sprites/props/stairs_up_iso.png"
 const STAIRS_UP_ISO_SCALE := 0.25     # холст 4x 288x248 -> мир 72x62
 const STAIRS_UP_ISO_OFF := Vector2(24, -18)  # базовая ступень на ромбе клетки
@@ -1296,24 +1287,22 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     area.collision_mask = 0
     var shape := CollisionShape2D.new()
     var rect := RectangleShape2D.new()
-    rect.size = Vector2(24, 24)   # шаг 24: зона клика шире
+    rect.size = Vector2(32, 32) if method == "_use_stairs_down" else Vector2(24, 24)
     shape.shape = rect
+    if method == "_use_stairs_down":
+        shape.position = Vector2(0, 5)
     area.add_child(shape)
     area.input_event.connect(_on_stairs_input.bind(method))
     var marker := Node2D.new()
     marker.name = title
     # ШАГ 54: лестница ВВЕРХ сортируется на cy+3.9 — ПОСЛЕ тайла пола
-    # своей клетки, но ПЕРЕД сущностями южнее (как двери, без z_index);
-    # колодец ВНИЗ остаётся на cy: его кромка — «дальняя» часть дыры,
-    # герой СЕВЕРНЕЕ колодца корректно прячется за кромку.
+    # своей клетки, но ПЕРЕД сущностями южнее. Объёмный спуск ВНИЗ
+    # остаётся на cy и не входит в реестр скрываемых стен.
     var sort_dy := STAIRS_SORT_DY if method == "_use_stairs_up" else 0.0
     marker.position = center + Vector2(0, sort_dy)
     marker.add_child(area)
-    # --- ШАГ 52: лестница «вверх» — ЦЕЛЬНАЯ ИЗО-лестница вдоль изооси
-    # (ступени с подступенками и боковым профилем, площадка со светом).
-    # РАБОТА НАД ОШИБКАМИ (п.4): лестница «вниз» — КОЛОДЕЦ: тайл дыры в
-    # атласе полов + спрайт кромки/ступеней/свечения (z=0 — по y-sort:
-    # герой южнее рисуется ПОВЕРХ кромки, севернее — ЗА ней).
+    # Лестница вверх сохраняет прежний изо-спрайт; вниз — объёмный спуск
+    # PropDoll с площадками выше/ниже уровня пола и безопасным твёрдым тайлом.
     var spr: CanvasItem = null
     match method:
         "_use_stairs_up":
@@ -1324,12 +1313,18 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
             marker.add_child(iso)
             spr = iso
         "_use_stairs_down":
-            var pit := Sprite2D.new()
-            pit.texture = load(STAIRS_DOWN_ISO_TEX)
-            pit.scale = Vector2(STAIRS_DOWN_ISO_SCALE, STAIRS_DOWN_ISO_SCALE)
-            pit.position = STAIRS_DOWN_ISO_OFF
-            marker.add_child(pit)
-            spr = pit
+            var descent := PropDoll.make(self, "stairs_down", 42.0,
+                    Vector2.ZERO, 0.65)
+            if descent != null:
+                marker.add_child(descent)
+                spr = descent
+            else:
+                var pit := Sprite2D.new()
+                pit.texture = load(STAIRS_DOWN_ISO_TEX)
+                pit.scale = Vector2(STAIRS_DOWN_ISO_SCALE, STAIRS_DOWN_ISO_SCALE)
+                pit.position = STAIRS_DOWN_ISO_OFF
+                marker.add_child(pit)
+                spr = pit
         _:
             spr = _flat_stairs_sprite(method)
     # --- мягкий свет: у лестницы свой оттенок (вверх — синий, вниз —
@@ -1338,16 +1333,17 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     var color := Color(0.6, 0.75, 1.0, 0.4)
     if method == "_use_stairs_down":
         # ШАГ 52: ореол колодца тише — тьма шахты не должна «засветляться»
-        color = Color(0.7, 0.5, 1.0, 0.26)
+        color = Color(0.35, 0.45, 0.7, 0.025)
     elif method == "_use_stairs_exit":
         color = PORTAL_COLOR_A
     var glow := Sprite2D.new()
     glow.texture = _glow_tex
     glow.material = _glow_mat
-    glow.scale = Vector2(1.4, 1.4)
+    glow.scale = Vector2.ONE * (0.45 if method == "_use_stairs_down" else 1.4)
     glow.modulate = color
     glow.position = Vector2(0, -8)
     marker.add_child(glow)
+    glow.visible = method != "_use_stairs_down"
     marker.move_child(glow, 0)   # свет — за спрайтом лестницы
     var pulse := glow.create_tween().set_loops()
     pulse.tween_property(glow, "modulate:a", color.a * 0.55, 0.9) \
@@ -1356,7 +1352,7 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
         .set_trans(Tween.TRANS_SINE)
     # --- восходящие искры (вниз — опадающие): лестница «дышит»
     var sparks := CPUParticles2D.new()
-    sparks.amount = 7
+    sparks.amount = 2 if method == "_use_stairs_down" else 7
     sparks.lifetime = 1.1
     sparks.position = Vector2(0, -2)
     sparks.direction = Vector2(0, -1) if method != "_use_stairs_down" \
@@ -1366,8 +1362,9 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     sparks.initial_velocity_max = 16.0
     sparks.scale_amount_min = 1.0
     sparks.scale_amount_max = 2.0
-    sparks.color = Color(color.r, color.g, color.b, 0.75)
-    sparks.emitting = true
+    sparks.color = Color(color.r, color.g, color.b,
+        0.22 if method == "_use_stairs_down" else 0.75)
+    sparks.emitting = method != "_use_stairs_down"
     marker.add_child(sparks)
     # --- подпись: имя лестницы над ней (как у NPC); у портала выхода
     # своя подпись в _spawn_portal — чтобы не дублировать
@@ -1385,6 +1382,7 @@ func _register_stairs(store: Dictionary, title: String, tile: Vector2i,
     _level_root.add_child(marker)
     store["pos"] = center
     store["area"] = area
+    store["visual"] = spr
 
 func _on_stairs_input(_viewport: Node, event: InputEvent, _shape_idx: int,
         method: String) -> void:
@@ -1540,7 +1538,7 @@ func _on_portal_input(_viewport: Node, event: InputEvent,
         _shape_idx: int) -> void:
     if event is InputEventMouseButton and event.pressed \
             and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-        # портал: рядом — сразу; издалека — подсказка (клик-ходьбы нет)
+        # портал: рядом — сразу; издалека — подход по маршруту HeroNav
         if Time.get_ticks_msec() - _click_dialog_at <= 100:
             return
         _click_dialog_at = Time.get_ticks_msec()
@@ -1767,14 +1765,15 @@ func _use_interactive(rec: Dictionary) -> void:
 ## Состояния: closed/locked (скважина+засов) /open (рама остаётся НАВСЕГДА,
 ## тёмный проём + створка у косяк — дверь не исчезает после открытия).
 const DOOR_ISO_TEX := {
-    "ew_closed": "res://assets/sprites/props/door_ew_closed.png",
-    "ew_locked": "res://assets/sprites/props/door_ew_locked.png",
-    "ew_open": "res://assets/sprites/props/door_ew_open.png",
-    "ns_closed": "res://assets/sprites/props/door_ns_closed.png",
-    "ns_locked": "res://assets/sprites/props/door_ns_locked.png",
-    "ns_open": "res://assets/sprites/props/door_ns_open.png",
+    "ew_closed": "res://assets/sprites/props/door_ew_closed.svg",
+    "ew_locked": "res://assets/sprites/props/door_ew_locked.svg",
+    "ew_open": "res://assets/sprites/props/door_ew_open.svg",
+    "ns_closed": "res://assets/sprites/props/door_ns_closed.svg",
+    "ns_locked": "res://assets/sprites/props/door_ns_locked.svg",
+    "ns_open": "res://assets/sprites/props/door_ns_open.svg",
 }
 const DOOR_ISO_SCALE := 0.5          # холст 2x -> мировые размеры
+const DOOR_OPENING_H := 68.0         # свободная высота до каменной перемычки
 
 ## ====================================================== ШАГ 54: ИЗО-ГЕОМЕТРИЯ
 ## ЕДИНЫЙ источник посадки объектов на фасады/пол (проверено зондом
@@ -1811,13 +1810,13 @@ func _facade_poly(side: String) -> PackedVector2Array:
 ## РАБОТА НАД ОШИБКАМИ (шаг 54: «двери летают в воздухе»). Прежний
 ## оффсет (+/-4, +17.5) ставил низ полотна на 31 px НИЖЕ нижней кромки
 ## фасада — дверь висела над полом коридора. Новая посадка ВЫЧИСЛЯЕТСЯ
-## из геометрии фасада: холст двери 32x76 (мир 16x38, scale 0.5), контент
-## 12 мир.px шириной — свой сегмент фасада (8 px) плюс 4 px на
-## КОПЛАНАРНЫЙ фасад соседа, который рисуется РАНЬШЕ (ns — сосед западнее,
-## ew — сосед севернее; см. tools/gen_doors_step54.py). Центр холста —
-## над серединой контента: низ полотна ложится РОВНО на кромку фасада
-## (_facade_bottom_y в центре контента = cy+2), верх рамы — на 29 px выше.
-const DOOR_FACADE_OFF_NS := Vector2(-6.0, -13.5)  # центр холста rel клетки
+## из геометрии фасада: холст двустворчатой двери 72x152 (мир 36x76,
+## scale 0.5), контент 20 мир.px — два сегмента фасада (16 px) плюс 4 px на
+## копланарный фасад соседа, который рисуется РАНЬШЕ (ns — западнее,
+## ew — севернее; см. tools/gen_doors_step54.py). Проём высотой 68 px
+## оставляет запас над героем с копьём и крупными союзниками; створки
+## начинаются ниже верхней части рамы и не вытянуты на всю его высоту.
+const DOOR_FACADE_OFF_NS := Vector2(-6.0, -13.5)  # порог на нижней кромке фасада
 const DOOR_FACADE_OFF_EW := Vector2(6.0, -13.5)
 ## Сортировочный сдвиг узла двери (вместо z_index!): узел на cy+3.9
 ## рисуется ПОСЛЕ тайла стены своей клетки (cy) и ДО тайла-соседа
@@ -1831,21 +1830,25 @@ func _spawn_doors(level: Dictionary) -> void:
     # Обе — ИЗО-СПРАЙТЫ в ПЛОСКОСТИ фасада стены (шаг 54: посадка из
     # геомодуля — низ полотна на кромке фасада, без «полётов»).
     var spawn_list: Array[Array] = [
-        [level.get("door_tiles", []), true],
-        [level.get("plain_doors", []), false],
+        [level.get("locked_rooms", []), true],
+        [level.get("plain_door_rooms", []), false],
     ]
     for pair in spawn_list:
-        var tiles: Array = pair[0]
+        var door_rooms: Array = pair[0]
         var is_locked: bool = pair[1]
-        for t_v in tiles:
-            var t: Vector2i = t_v
-            var center := iso_pos(Vector2(t))   # шаг 36: изометрия
+        for info_v in door_rooms:
+            var info: Dictionary = info_v
+            var t: Vector2i = info["door"]
+            var tiles: Array = info.get("tiles", [t])
+            var center := iso_pos(Vector2(t))
+            if tiles.size() == 2:
+                center = (iso_pos(Vector2(tiles[0])) + iso_pos(Vector2(tiles[1]))) * 0.5
             var node := Node2D.new()
             node.name = ("DoorLock_%d_%d" if is_locked else "Door_%d_%d") % [t.x, t.y]
             # ШАГ 54: сортировка ПОСЛЕ тайла стены своей клетки —
             # см. DOOR_SORT_DY (z_index больше не используется)
             node.position = center + Vector2(0, DOOR_SORT_DY)
-            var rec := {"tile": t, "pos": center, "node": node,
+            var rec := {"tile": t, "tiles": tiles, "pos": center, "node": node,
                 "opened": false, "opening": false, "locked": is_locked}
             # ШАГ 52: ориентация ПО СОСЕДЯМ СЕТКИ (проверено рендером):
             # соседи-стены вдоль оси X => полоса стен тянется по X => её
@@ -1877,7 +1880,8 @@ func _spawn_doors(level: Dictionary) -> void:
             area.collision_mask = 0
             var area_shape := CollisionShape2D.new()
             var rect := RectangleShape2D.new()
-            rect.size = Vector2(22, 22)
+            rect.size = Vector2(38, 80)
+            area_shape.position = Vector2(0, -36)
             area_shape.shape = rect
             area.add_child(area_shape)
             node.add_child(area)
@@ -1974,19 +1978,23 @@ func _finish_door_open(rec: Dictionary) -> void:
         return
     rec["opened"] = true
     _doors.erase(rec)
-    var t: Vector2i = rec["tile"]
-    _set_grid_cell(t, ".")
-    _wall_cells.erase(t)   # шаг 38: клетка двери больше не стена
-    _ghost_cells.erase(t)
     var open_spr: Node2D = rec.get("sprite")
     if open_spr != null:
-        _ghost_spr.erase(open_spr)   # шаг 43: состояние лестницы двери долой
-    # ШАГ 48: ТОЧЕЧНОЕ обновление навигации — открылась одна клетка,
-    # полной перестройки уровня не нужно (враги/союзники сразу видят путь);
-    # FoeNav.open_cell обновляет ОБА графа: и врагов, и героя (с весами)
-    FoeNav.open_cell(self, t)
-    # тайл двери становится полом (коллизия уходит вместе со стеной)
-    _ground.set_cell(t, _tile_source_id, _tile_coord(".", t.x, t.y))
+        _ghost_spr.erase(open_spr)
+    for tile_v in rec.get("tiles", [rec["tile"]]):
+        var t: Vector2i = tile_v
+        _set_grid_cell(t, ".")
+        _wall_cells.erase(t)
+        _ghost_cells.erase(t)
+        _ground.set_cell(t, _tile_source_id, _tile_coord(".", t.x, t.y))
+    var nav_cells := {}
+    for tile_v in rec.get("tiles", [rec["tile"]]):
+        var t: Vector2i = tile_v
+        for dy in range(-1, 2):
+            for dx in range(-1, 2):
+                nav_cells[t + Vector2i(dx, dy)] = true
+    for cell: Vector2i in nav_cells:
+        FoeNav.open_cell(self, cell)
     var pos: Vector2 = rec["pos"]
     # ШАГ 51: ИЗО-дверь НЕ удаляем — открытая дверь (рама + тёмный проём
     # + створка у косяка) остаётся декорацией прохода навсегда.
@@ -2379,12 +2387,11 @@ func _build_player(spawn_tile: Vector2i) -> void:
         legacy.play("idle_down")
         _player_sprite = legacy
     player.add_child(_player_sprite)
-    # ШАГ 42 (возвращено, п.6): взгляд куклы — ВСЕГДА за курсором
-    # (aiming=true): движение назад/вбок не вертит спиной; клик ЛКМ бьёт
-    # туда, куда смотрит модель.
+    # В обычном беге кукла следует за фактическим перемещением. Курсор
+    # задаёт взгляд только во время атаки или направленной способности.
     if _player_sprite is CharDoll:
         var doll48 := _player_sprite as CharDoll
-        doll48.set_aiming(true)
+        doll48.set_aiming(false)
         # ШАГ 48: экип целиком — оружие в руке (класс+цвет+качество)
         # и одеяние на теле (броня/роба) при входе на этаж
         doll48.equip_weapon(Game.strike_weapon_class(),
@@ -2442,21 +2449,9 @@ func _physics_process(delta: float) -> void:
     var blocked := _dialogue.visible or _inventory_ui.visible or _player_dead \
         or not _leap_flight.is_empty()
     if not blocked:
-        # РАБОТА НАД ОШИБКАМИ (п.6): ХОДЬБА НА КЛИК УБРАНА — схема
-        # движения как в шаге 42: WASД относительно ВЗГЛЯДА (W — за курсор,
-        # S — назад, A/D — вбок); мышь — только бой (клик/удержание — удар
-        # в сторону курсора; см. _on_lmb_pressed).
-        dir = Input.get_vector("move_left", "move_right", "move_up", "move_down")
-        var joy_vec := _joystick_output()
-        if joy_vec.length() > 0.15:
-            dir = (dir + joy_vec).limit_length(1.0)
-        dir = _look_dir_to_world(dir)
+        dir = HeroNav.steer(self, delta)
         moving = dir.length() > 0.05
-        # удержание ЛКМ — серии ударов в сторону курсора (без движения)
-        if _lmb_held and _strike_cd <= 0.0:
-            _aim_window = 0.6
-            _strike()
-        # шаг 18: щит воина замедляет шаг; шаг 20: Shift — бег
+        # шаг 18: щит воина замедляет шаг; Shift зарезервирован для атаки на месте
         if _dash_time > 0.0:
             moving = true
             dir = _dash_dir
@@ -2468,16 +2463,16 @@ func _physics_process(delta: float) -> void:
                 move_speed *= WEREWOLF_WALK_MULT
             if Game.guard_active:
                 move_speed *= float(Game.ability_info("special").get("speed_mult", 0.5))
-            elif Input.is_action_pressed("run"):
-                # Shift — бег (WASD-схема шага 42)
+            elif not _mouse_scheme and Input.is_action_pressed("run"):
                 move_speed *= (WEREWOLF_RUN_MULT if Game.werewolf_active
                     else RUN_MULT)
             player.velocity = dir * move_speed
         player.move_and_slide()
     else:
         player.velocity = Vector2.ZERO
-        # диалог/сумка/смерть/полёт: мышь не «залипает» серией ударов
         _lmb_held = false
+        _cam_drag = false
+        HeroNav.reset_all(self)
     if _spell_cd > 0.0:
         _spell_cd = maxf(0.0, _spell_cd - delta)
     if Game.is_mage() and Game.mana < Game.max_mana():
@@ -2528,22 +2523,25 @@ func _physics_process(delta: float) -> void:
     # шаг 31: демоны/армия ходят с героем и дерутся с врагами
     Minions.update_allies(self, delta)
 
-## РАБОТА НАД ОШИБКАМИ (п.6): взгляд куклы — ВСЕГДА за курсором (шаг 42,
-## «поворачиваться на клик... остаётся»): герой и на месте, и в движении
-## развёрнут за курсором — клик ЛКМ бьёт туда, куда смотрит модель.
+## Курсор управляет разворотом только в бою. В покое и при обычном беге
+## CharDoll сохраняет текущий курс либо поворачивается по перемещению.
 func _update_aim() -> void:
     if _player_dead or _player_sprite == null or player == null:
         return
     if not (_player_sprite is CharDoll):
         return
-    if _dialogue.visible or _inventory_ui.visible:
-        return
     var doll := _player_sprite as CharDoll
-    if not doll._aiming:
-        doll.set_aiming(true)   # движение не перебивает взгляд (шаг 42)
-    var m0 := _aim_point()
-    if m0.is_finite():
-        doll.face_to(m0)
+    if _dialogue.visible or _inventory_ui.visible:
+        doll.set_aiming(false)
+        return
+    var chasing := _cmd_mode == "foe" and _chase_aim.is_finite()
+    doll.set_aiming(chasing or _aim_window > 0.0)
+    if chasing:
+        doll.face_to(_chase_aim)
+    elif _aim_window > 0.0:
+        var m0 := _aim_point()
+        if m0.is_finite():
+            doll.face_to(m0)
 
 ## Точка прицела: тестовый _aim_override > курсор мыши; в headless-тестах
 ## без мыши — фасинг (совместимо со старыми тестами).
@@ -2608,16 +2606,13 @@ func _update_walk_anim(_delta: float, moving: bool, dir: Vector2 = Vector2.ZERO)
 
 var _click_dialog_at := -10000
 
-## РАБОТА НАД ОШИБКАМИ (п.6): ЛКМ удерживается — серии ударов с темпом
-## оружия (кулдаун удара) в сторону курсора. Ходьбы на клик больше нет.
+## Поле оставлено для совместимости со старыми сценариями; активное
+## удержание кнопки хранится в HeroNav._cmd_hold.
 var _lmb_held := false
 
-## РАБОТА НАД ОШИБКАМИ (п.6): ХОДЬБА НА КЛИК УБРАНА (шаг 45 откачен).
-## ЛКМ осталась БОЕВОЙ: герой ПОВОРАЧИВАЕТСЯ за курсором (взгляд —
-## всегда, шаг 42) и УДАРЯЕТ в сторону клика (360°). Клик по интерактиву
-## (лестница/сундук/дверь/реквизит) РЯДОМ — использовать; издалека —
-## подсказка «подойди». Удержание ЛКМ — СЕРИИ ударов с темпом оружия.
-## WASD — как в шаге 42: движение ОТНОСИТЕЛЬНО ВЗГЛЯДА (W — за курсор).
+## ЛКМ по полу — маршрут, удержание — следование за курсором; по врагу —
+## сближение и атака; по интерактиву — подход и использование. Shift+ЛКМ
+## атакует на месте. WASD всегда доступен через общий HeroNav.steer.
 func _on_walk_click(event: InputEvent) -> void:
     if not event is InputEventMouseButton:
         return
@@ -2627,42 +2622,38 @@ func _on_walk_click(event: InputEvent) -> void:
     if mb.pressed:
         _on_lmb_pressed(mb)
     else:
-        _lmb_held = false
+        HeroNav.release(self)
 
 func _on_lmb_pressed(mb: InputEventMouseButton) -> void:
-    if _dialogue.visible or _inventory_ui.visible or _player_dead:
+    if _dialogue.visible or _inventory_ui.visible or _player_dead or player == null:
         return
-    if player == null:
+    if mb.shift_pressed or Input.is_action_pressed("run"):
+        HeroNav.reset(self)
+        _aim_window = 0.6
+        _strike()
         return
-    # этот клик уже забрал физпикинг интерактива (Area2D); порядок
-    # доставки между Area2D и gui_input не гарантирован — проверяем оба раза
     if Time.get_ticks_msec() - _click_dialog_at <= 100:
         return
     var world_pos := _walk_pos_to_world(mb.position)
     if not world_pos.is_finite():
         return
+    var foe := _foe_click_at(world_pos)
+    if not foe.is_empty():
+        HeroNav.cmd_foe(self, foe)
+        HeroNav.press(self)
+        return
     var inter := _interactive_click_at(world_pos)
     if not inter.is_empty():
-        _click_dialog_at = Time.get_ticks_msec()   # клик забрал интерактив
-        _use_near_or_hint(inter["call"], inter["pos"])
+        _click_dialog_at = Time.get_ticks_msec()
+        HeroNav.try_use_near(self, inter["call"], inter["pos"])
         return
-    # пол или враг под курсором: УДАР в сторону клика (поворот — за счёт
-    # взгляда куклы на курсор; сюда же — удержание — серии ударов)
-    _lmb_held = true
-    _aim_window = 0.6
-    _strike()
+    HeroNav.cmd_ground(self, world_pos)
+    HeroNav.press(self)
 
-## РАБОТА НАД ОШИБКАМИ (п.6): интерактив ВБЛИЗИ (<= USE_R) — использовать
-## сразу; издалека — подсказка (без подхода: ходьбы на клик больше нет).
-const USE_R := 24.0   # дистанция взаимодействия (как у клавиши E — 26)
-const FAR_USE_HINT := "Далеко — подойди ближе (WASD) и нажми E или кликни рядом."
+const USE_R := 24.0
 
 func _use_near_or_hint(use_call: Callable, pos: Vector2) -> void:
-    if player != null and not _player_dead \
-            and player.position.distance_to(pos) <= USE_R:
-        use_call.call()
-    else:
-        _show_hint(FAR_USE_HINT, 1.8)
+    HeroNav.try_use_near(self, use_call, pos)
 
 ## Точка клика в координатах мира (с учётом поворота камеры).
 ## ШАГ 48: сущности живут в ЛОКАЛЬНЫХ координатах _world, а поворот
@@ -4536,6 +4527,12 @@ func _update_hero_flicker() -> void:
     elif not is_equal_approx(player.modulate.a, 1.0):
         player.modulate.a = 1.0
 
+func _notification(what: int) -> void:
+    if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+        _cam_drag = false
+        _lmb_held = false
+        HeroNav.reset_all(self)
+
 ## Шаг 27: двойной тап направления — рывок (как в мире; отдельный _input,
 ## потому что движение в данже ловится и когда курсор над экраном ходьбы).
 func _input(event: InputEvent) -> void:
@@ -4549,16 +4546,17 @@ func _input(event: InputEvent) -> void:
         _cam_drag = (event as InputEventMouseButton).pressed
         return
     if event is InputEventMouseMotion and _cam_drag:
-        _cam_yaw_to += (event as InputEventMouseMotion).relative.x \
-                * CAM_ROT_SENS
+        _cam_yaw += (event as InputEventMouseMotion).relative.x * CAM_ROT_SENS
+        _cam_yaw_to = _cam_yaw
+        _ghost_tick = GHOST_TICK_EVERY - 1
         return
     if event.is_echo() or not event.is_pressed() or _player_dead:
         return
     if _dialogue.visible or _inventory_ui.visible:
         return
-    # РАБОТА НАД ОШИБКАМИ (п.6): двойной тап направления — рывок в кадре
-    # ВЗГЛЯДА (шаг 42: W — за курсор, S — назад, A/D — вбок), как прежде
-    var dash_frame := Callable(self, "_look_dir_to_world")
+    # Двойной тап направления использует ту же камера-относительную рамку,
+    # что и обычное WASD-движение.
+    var dash_frame := Callable(self, "_screen_dir_to_world")
     for action in ["move_left", "move_right", "move_up", "move_down"]:
         if event.is_action_pressed(action):
             Combat.on_direction_tap(self, StringName(action), dash_frame)
@@ -4573,15 +4571,14 @@ func _update_camera_orbit(delta: float) -> void:
     if _camera == null or not is_instance_valid(_camera) or player == null:
         return
     # потеря фокуса/отпускание кнопки вне окна — вращение стопается
-    if _cam_drag and not (Input.get_mouse_button_mask()
+    if _cam_drag and not Game.under_test(self) \
+            and not (Input.get_mouse_button_mask()
             & MOUSE_BUTTON_MASK_MIDDLE):
         _cam_drag = false
-    var diff := _cam_yaw_to - _cam_yaw
-    while diff > PI:
-        diff -= TAU
-    while diff < -PI:
-        diff += TAU
-    _cam_yaw += clampf(diff, -CAM_ROT_RATE * delta, CAM_ROT_RATE * delta)
+    var old_yaw := _cam_yaw
+    _cam_yaw = _cam_yaw_to
+    if not is_equal_approx(old_yaw, _cam_yaw):
+        _ghost_tick = GHOST_TICK_EVERY - 1
     # анкер камеры — плавное следование за героем (прежний smoothing 6/с)
     if _cam_anchor.distance_to(player.position) > 400.0:
         _cam_anchor = player.position   # смена этажа/телепорт — без льюпа
@@ -4596,8 +4593,7 @@ func _update_camera_orbit(delta: float) -> void:
 ## Направление «экранных» осей -> мировое при текущем повороте камеры:
 ## W всегда «вверх по экрану», независимо от угла орбиты (последовательное
 ## поведение при любом угле; при нулевом — в точности прежние оси мира).
-## Шаг 42: сохранена для совместимости; движение и рывок по двойному тапу
-## теперь идут в кадре ВЗГЛЯДА (см. _look_dir_to_world).
+## Используется обычным WASD-контроллером и рывком по двойному тапу.
 func _screen_dir_to_world(v: Vector2) -> Vector2:
     return v.rotated(-_cam_yaw)
 

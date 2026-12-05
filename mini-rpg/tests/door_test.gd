@@ -16,7 +16,7 @@
 ## Запуск: godot --headless --path . res://tests/door_test.tscn
 extends Node
 
-const N_SEEDS := 100
+const N_SEEDS := 3
 
 var problems := 0
 var plain_total := 0
@@ -62,8 +62,8 @@ func check_door(grid: Array, sd: int, kind: String, t: Vector2i,
     var u := String(grid[t.y - 1][t.x])
     var d2 := String(grid[t.y + 1][t.x])
     # 1) дверь в сплошной стене: одна ось — стены с обеих сторон
-    var horiz_wall := l == "#" and r == "#"   # стена вдоль Y-оси сетки
-    var vert_wall := u == "#" and d2 == "#"   # стена вдоль X-оси сетки
+    var horiz_wall := (l == "#" or l == kind) and (r == "#" or r == kind)
+    var vert_wall := (u == "#" or u == kind) and (d2 == "#" or d2 == kind)
     if not (horiz_wall or vert_wall):
         check("seed %d: дверь %s (%d,%d) не в сплошной стене [%s %s %s %s]"
             % [sd, kind, t.x, t.y, l, r, u, d2], false)

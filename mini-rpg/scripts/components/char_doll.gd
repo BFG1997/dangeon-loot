@@ -92,6 +92,10 @@ var _arch_params := {}
 
 # ----------------------------------------------------------------вьюпорты
 
+func _level_position() -> Vector2:
+    var parent := get_parent() as Node2D
+    return parent.position if parent != null else position
+
 func _ready() -> void:
     if _stage == null:
         queue_free()
@@ -110,7 +114,7 @@ func _ready() -> void:
         _setup_sprite()
     else:
         _stage.rects_ready.connect(_setup_sprite)
-    _last_pos = global_position
+    _last_pos = _level_position()
     _yaw = 0.0
     _yaw_to = 0.0
 
@@ -162,12 +166,12 @@ func _process(delta: float) -> void:
     # и старый порог 0.4 px за тик мерцал walk/idle. Порог 40 px/с +
     # гистерезис 0.16 с: остановка удерживается дольше одного тика.
     if _last_pos.is_finite():
-        var step := global_position - _last_pos
+        var step := _level_position() - _last_pos
         var dt := maxf(delta, 1.0 / 240.0)
         var speed := step.length() / dt
         if speed > MOVE_SPEED_MIN:
             _moving_t = MOVE_HOLD
-            _last_pos = global_position
+            _last_pos = _level_position()
             # шаг 41: в режиме прицеливания взгляд держится за курсором —
             # WASD не перебивает направление (герой может идти спиной/боком)
             if not _aiming:
@@ -175,7 +179,7 @@ func _process(delta: float) -> void:
             _phase += delta * 9.0 * _speed_hint
         else:
             _moving_t = maxf(0.0, _moving_t - delta)
-            _last_pos = global_position
+            _last_pos = _level_position()
     else:
         _moving_t = 0.0
     if _moving_t > 0.0:
@@ -191,7 +195,7 @@ func _process(delta: float) -> void:
 
 ## Повернуться лицом к точке мира (атака/каст в цель).
 func face_to(world_point: Vector2) -> void:
-    var dir := world_point - global_position
+    var dir := world_point - _level_position()
     if dir.length() > 4.0:      # мёртвая зона: у самого центра не дёргаемся
         _yaw_to = _yaw_for_dir(dir)
 

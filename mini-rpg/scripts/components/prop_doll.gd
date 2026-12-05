@@ -14,8 +14,8 @@
 ##   door_locked — та же дверь + золотая скважина и засов;
 ##   stairs_up   — настоящие ступени (7 боксов), тетивы-опоры, площадка
 ##                 сверху, перила: поднимается от нижней площадки вверх;
-##   stairs_down — ступени опускаются от верхней площадки вниз, в тёмный
-##                 проём (чёрная ниша под верхней площадкой).
+##   stairs_down — верхняя площадка на уровне пола; семь ступеней,
+##                 боковые опоры и нижняя площадка опускаются в тёмный проём.
 class_name PropDoll
 extends Node2D
 
@@ -93,6 +93,8 @@ func _setup_sprite() -> void:
     if _slot < 0 or _stage == null or not is_instance_valid(_stage):
         return
     var rect: Rect2 = _stage.slot_rect(_slot)
+    if _kind == "stairs_down":
+        rect.size.y += 32.0
     if rect.size.x < 2.0:
         return
     var spr := Sprite2D.new()
@@ -253,12 +255,14 @@ func _build_door(locked: bool) -> void:
 ## up=true — поднимается от нижней площадки (юг, z+) вверх (z-);
 ## down — опускается от верхней площадки вниз, в тёмную нишу.
 func _build_stairs(up: bool) -> void:
+    if not up:
+        _build_stairs_down()
+        return
     var root := _model
     var steps := 7
     var step_h := 0.14
     var step_d := 0.24
     var width := 1.06
-    # тетивы (боковые опоры) — наклонные балки вдоль марша
     var rise: float = step_h * float(steps)
     var run: float = step_d * float(steps)
     var slope_len: float = sqrt(rise * rise + run * run)
@@ -266,46 +270,86 @@ func _build_stairs(up: bool) -> void:
         var stringer := _box(Vector3(0.09, slope_len, 0.1), _stone(0.85))
         stringer.position = Vector3(s * width * 0.5, 0.5 + rise * 0.4,
                 -run * 0.28)
-        stringer.rotation.x = atan2(rise, run) * (1.0 if up else -1.0)
+        stringer.rotation.x = atan2(rise, run)
         root.add_child(stringer)
-    # ступени: у «вверх» каждая следующая выше и дальше (вглубь)
     for i in range(steps):
-        var k := float(i) / float(maxi(steps - 1, 1))
         var tint := 0.92 + 0.08 * float(i % 3)
         var step := _box(Vector3(width, step_h * 0.9, step_d * 0.92),
                 _stone(tint))
-        # z: фронт (z+) у «вверх» — нижняя ступень; наверх марш уходит вглубь
-        var z_local := 0.56 - step_d * float(i)
-        var y_local := step_h * (float(i) + 0.5)
-        if not up:
-            y_local = rise - step_h * (float(i) + 0.5)
-        step.position = Vector3(0.0, y_local, z_local)
+        step.position = Vector3(0.0, step_h * (float(i) + 0.5),
+                0.56 - step_d * float(i))
         root.add_child(step)
-    # верхняя площадка
     var landing := _box(Vector3(width, 0.1, 0.34), _stone(1.0))
     landing.position = Vector3(0.0, rise, -0.82)
     root.add_child(landing)
-    if not up:
-        # тёмная ниша под верхней площадкой (лестница уходит вниз)
-        var dark := StandardMaterial3D.new()
-        dark.albedo_color = Color(0.03, 0.03, 0.05)
-        dark.emission_enabled = true
-        dark.emission = Color(0.12, 0.1, 0.2)
-        dark.emission_energy_multiplier = 0.6
-        var niche := _box(Vector3(width * 0.94, rise * 0.7, 0.5), dark)
-        niche.position = Vector3(0.0, rise * 0.75, -0.6)
-        root.add_child(niche)
-    else:
-        # перила у «вверх»: стойки и тонкий поручень
-        for s in [-1.0, 1.0]:
-            for i in range(4):
-                var post := _cyl(0.02, 0.3, _stone(1.1))
-                var pk := float(i) / 3.0
-                post.position = Vector3(s * (width * 0.5 + 0.02),
-                        rise * pk + 0.28, 0.5 - run * pk)
-                root.add_child(post)
-            var rail := _box(Vector3(0.04, slope_len * 0.98, 0.05), _stone(1.15))
-            rail.position = Vector3(s * (width * 0.5 + 0.02), 0.62 + rise * 0.5,
-                    -run * 0.28)
-            rail.rotation.x = atan2(rise, run)
-            root.add_child(rail)
+    for s in [-1.0, 1.0]:
+        for i in range(4):
+            var post := _cyl(0.02, 0.3, _stone(1.1))
+            var pk := float(i) / 3.0
+            post.position = Vector3(s * (width * 0.5 + 0.02),
+                    rise * pk + 0.28, 0.5 - run * pk)
+            root.add_child(post)
+        var rail := _box(Vector3(0.04, slope_len * 0.98, 0.05), _stone(1.15))
+        rail.position = Vector3(s * (width * 0.5 + 0.02), 0.62 + rise * 0.5,
+                -run * 0.28)
+        rail.rotation.x = atan2(rise, run)
+        root.add_child(rail)
+
+func _build_stairs_down() -> void:
+    var root := _model
+    var steps := 7
+    var step_h := 0.14
+    var step_d := 0.24
+    var width := 1.06
+    var rise := step_h * float(steps)
+    var run := step_d * float(steps)
+    var dark := StandardMaterial3D.new()
+    dark.albedo_color = Color(0.018, 0.02, 0.03)
+    dark.roughness = 1.0
+    var bottom := _box(Vector3(width + 0.28, 0.12, run + 0.7), dark)
+    bottom.name = "PitBottom"
+    bottom.position = Vector3(0.0, -rise - 0.1, 0.22)
+    root.add_child(bottom)
+    var back := _box(Vector3(width + 0.2, rise, 0.1), _stone(0.25))
+    back.position = Vector3(0.0, -rise * 0.5, -0.62)
+    root.add_child(back)
+    for s in [-1.0, 1.0]:
+        var side := _box(Vector3(0.12, rise + 0.08, run + 0.5),
+                _stone(0.32 if s < 0.0 else 0.22))
+        side.name = "SideSupport"
+        side.position = Vector3(s * (width * 0.5 + 0.07),
+                -rise * 0.5, 0.18)
+        root.add_child(side)
+        var curb := _box(Vector3(0.16, 0.08, run + 0.55), _stone(0.65))
+        curb.position = Vector3(s * (width * 0.5 + 0.07), 0.02, 0.18)
+        root.add_child(curb)
+    for i in range(steps):
+        var k := float(i) / float(maxi(steps - 1, 1))
+        var step := _box(Vector3(width, step_h * 0.9, step_d * 0.96),
+                _stone(lerpf(0.9, 0.16, k)))
+        step.name = "DownStep_%d" % i
+        step.position = Vector3(0.0, -step_h * (float(i) + 0.5),
+                -0.44 + step_d * float(i))
+        root.add_child(step)
+    var top := _box(Vector3(width + 0.24, 0.1, 0.34), _stone(0.9))
+    top.name = "TopLanding"
+    top.position = Vector3(0.0, 0.0, -0.76)
+    root.add_child(top)
+    var lower := _box(Vector3(width, 0.1, 0.34), _stone(0.18))
+    lower.name = "BottomLanding"
+    lower.position = Vector3(0.0, -rise, 1.04)
+    root.add_child(lower)
+    var slope_len := sqrt(rise * rise + run * run)
+    for s in [-1.0, 1.0]:
+        for i in range(4):
+            var k := float(i) / 3.0
+            var post := _box(Vector3(0.04, 0.22, 0.04), _stone(0.5))
+            post.position = Vector3(s * (width * 0.5 + 0.04),
+                    -rise * k + 0.11, -0.44 + run * k)
+            root.add_child(post)
+        var rail := _box(Vector3(0.045, slope_len, 0.045), _stone(0.65))
+        rail.name = "DownRail_L" if s < 0.0 else "DownRail_R"
+        rail.position = Vector3(s * (width * 0.5 + 0.04),
+                -rise * 0.5 + 0.2, -0.44 + run * 0.5)
+        rail.rotation.x = -atan2(rise, run)
+        root.add_child(rail)

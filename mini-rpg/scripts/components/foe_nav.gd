@@ -169,10 +169,11 @@ static func open_cell(host, t: Vector2i) -> void:
         astar.add_point(_id(t, w), tile_center(host, t))
         _link_neighbors(astar, host, t, w)
     var hero: AStar2D = host.get("_hero_astar")
-    if hero != null and not hero.has_point(_id(t, w)):
+    if hero != null and not hero.has_point(_id(t, w)) \
+            and HeroNav.hero_clear(host, tile_center(host, t)):
         hero.add_point(_id(t, w), tile_center(host, t))
         var tight: bool = host.get("_dungeon_id") != null \
-                        and not clear_at(host, tile_center(host, t), HeroNav.HERO_R)
+                        and not clear_at(host, tile_center(host, t), HeroNav.HERO_R + 2.0)
         hero.set_point_weight_scale(_id(t, w),
                 HeroNav.TIGHT_COST if tight else 1.0)
         _link_neighbors(hero, host, t, w)

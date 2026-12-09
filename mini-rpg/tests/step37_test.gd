@@ -151,7 +151,7 @@ func _ready() -> void:
                     interior = true
             if interior:
                 interior_walls += 1
-            var coords := ground.get_cell_atlas_coords(Vector2i(x, y))
+            var coords: Vector2i = dungeon._wall_body.get_cell_atlas_coords(Vector2i(x, y))
             if coords.y >= 26:
                 window_cells += 1
                 if not interior:
@@ -250,9 +250,9 @@ func _ready() -> void:
         if ground.local_to_map(p / dungeon.ISO_TEX_SCALE) != t:
             roundtrip = false
     check("проекция сетка<->мир работает", roundtrip)
-    check("Y-sort включён (уровень/пол/сущности)",
-        dungeon._level_root.y_sort_enabled and ground.y_sort_enabled
-        and dungeon._entities.y_sort_enabled)
+    check("Y-sort включён (уровень/стены/сущности), пол отделён",
+        dungeon._level_root.y_sort_enabled and dungeon._wall_body.y_sort_enabled
+        and not ground.y_sort_enabled and dungeon._entities.y_sort_enabled)
     check("камера ближе к герою: zoom 2.0",
         dungeon._camera.zoom == Vector2(2, 2))
     var chest_free := true

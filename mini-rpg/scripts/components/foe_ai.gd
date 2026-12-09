@@ -40,7 +40,7 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
         if spr == null:
                 var legacy := AnimatedSprite2D.new()
                 legacy.sprite_frames = d._make_frames(load(String(def["sheet"])))
-                legacy.position = Vector2(0, -d.CHAR_H / 2.0 + 3.0)
+                legacy.position = Vector2(0, -d.CHAR_H / 2.0)
                 # шаг 19: враги чуть крупнее, элита — заметно крупнее
                 legacy.scale = Vector2(d.ELITE_SIZE_MULT, d.ELITE_SIZE_MULT) if elite \
                         else Vector2(d.FOE_SIZE_MULT, d.FOE_SIZE_MULT)
@@ -54,7 +54,7 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
         var circle := CircleShape2D.new()
         circle.radius = 6.0 if elite else 5.0
         body_shape.shape = circle
-        body_shape.position = Vector2(0, -2)
+        body_shape.position = Vector2.ZERO
         body.add_child(body_shape)
         node.add_child(body)
         var hp := maxi(1, int(def["hp"]))
@@ -110,7 +110,7 @@ static func spawn_boss(d, tile: Vector2i) -> void:
                 var legacy := AnimatedSprite2D.new()
                 legacy.sprite_frames = d._make_frames(load(String(def["sheet"])),
                         d.CHAR_W * s, d.CHAR_H * s)
-                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0 + 3.0)
+                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0)
                 legacy.scale = Vector2(d.BOSS_SIZE_MULT, d.BOSS_SIZE_MULT)   # шаг 19
                 legacy.play("idle_down")
                 spr = legacy
@@ -122,7 +122,7 @@ static func spawn_boss(d, tile: Vector2i) -> void:
         var circle := CircleShape2D.new()
         circle.radius = 5.0 * s
         body_shape.shape = circle
-        body_shape.position = Vector2(0, -2)
+        body_shape.position = Vector2.ZERO
         body.add_child(body_shape)
         node.add_child(body)
         var hp := maxi(1, int(def["hp"]))

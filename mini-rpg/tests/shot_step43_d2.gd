@@ -19,11 +19,6 @@ func _ready() -> void:
     add_child(dungeon)
     await get_tree().create_timer(1.5).timeout
     await snap(OUT + "step43_dungeon2.png")
-    dungeon._cam_yaw = PI * 0.75
-    dungeon._cam_yaw_to = dungeon._cam_yaw
-    dungeon._world.rotation = dungeon._cam_yaw
-    dungeon._world.position = dungeon._cam_anchor \
-        - dungeon._cam_anchor.rotated(dungeon._cam_yaw)
     await get_tree().create_timer(0.5).timeout
-    await snap(OUT + "step43_dungeon2_135.png")
+    await snap(OUT + "step43_dungeon2_fixed.png")
     get_tree().quit(0)

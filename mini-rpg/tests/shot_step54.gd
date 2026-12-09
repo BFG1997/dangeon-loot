@@ -1,9 +1,6 @@
-## ШАГ 55 — восемь кадров реального OpenGL-рендера:
-##   1-3) двери NS, EW и запертая;
-##   4) обе створки после открытия;
-##   5) прежняя лестница вверх;
-##   6-8) объёмный спуск под углами 0/90/180°.
-## Используется не более трёх seed; нужны обе ориентации и замок.
+## ШАГ 56 — четыре кадра реального OpenGL-рендера при одном ракурсе:
+## комнаты с дверями NS/EW, объёмный спуск и следующий этаж.
+## Используется не более трёх seed; прежние углы orbit больше не снимаются.
 ## Запуск: godot --path . --rendering-driver opengl3 res://tests/shot_step54.tscn
 extends Node
 
@@ -90,40 +87,25 @@ func _ready() -> void:
         # 1. дверь NS крупно: герой в коридоре ЮЖНЕЕ двери
         if not overview_only and not ns_rec.is_empty():
                 await focus(d, 3.0, ns_rec["pos"], Vector2(-4, 22))
-                await snap(SHOT_DIR + "/step55_door_ns.png")
+                await snap(SHOT_DIR + "/step56_room_ns.png")
         # 2. дверь EW крупно: герой в коридоре ВОСТОЧНЕЕ
         if not overview_only and not ew_rec.is_empty():
                 await focus(d, 3.0, ew_rec["pos"], Vector2(22, 10))
-                await snap(SHOT_DIR + "/step55_door_ew.png")
-        # 3. запертая дверь
-        if not overview_only and not locked_rec.is_empty():
-                await focus(d, 3.0, locked_rec["pos"], Vector2(-18, 18))
-                await snap(SHOT_DIR + "/step55_door_locked.png")
-        # 4. обе створки после синхронного открытия
-        if not overview_only and not ns_rec.is_empty():
-                Game.add_key()
-                d._try_open_door(ns_rec)
-                await frames(30)
-                await focus(d, 3.0, ns_rec["pos"], Vector2(-4, 22))
-                await snap(SHOT_DIR + "/step55_door_open.png")
-        # 5. лестница вверх остаётся прежней
-        var up_pos: Vector2 = d._stairs_up.get("pos", Vector2.INF)
-        if not overview_only and up_pos.is_finite():
-                await focus(d, 3.0, up_pos, Vector2(-8, 20))
-                await snap(SHOT_DIR + "/step55_stairs_up.png")
-        # 6-8. настоящий спуск под тремя азимутами камеры
+                await snap(SHOT_DIR + "/step56_room_ew.png")
+        # 3. настоящий спуск при том же фиксированном ракурсе
         var down_pos: Vector2 = d._stairs_down.get("pos", Vector2.INF)
         if not overview_only and down_pos.is_finite():
-                var views := [0.0, PI * 0.5, PI]
-                var names := ["0", "90", "180"]
-                for i in range(views.size()):
-                        d._cam_yaw = views[i]
-                        d._cam_yaw_to = views[i]
-                        await focus(d, 4.0, down_pos, Vector2(28, 32))
-                        d._update_camera_orbit(0.0)
-                        d._update_wall_ghosts(true)
-                        await frames(3)
-                        await snap(SHOT_DIR + "/step55_stairs_down_%s.png" % names[i])
+                await focus(d, 4.0, down_pos, Vector2(28, 32))
+                d._update_camera(0.0)
+                d._update_wall_ghosts(true)
+                await frames(3)
+                await snap(SHOT_DIR + "/step56_stairs_down.png")
+        # 4. другой этаж: новая геометрия не меняет ориентацию мира/камеры
+        if not overview_only:
+                d._goto_floor(2)
+                await frames(10)
+                await focus(d, 2.0, d.player.position, Vector2.ZERO)
+                await snap(SHOT_DIR + "/step56_floor2.png")
 
         d.queue_free()
         get_tree().quit(0)

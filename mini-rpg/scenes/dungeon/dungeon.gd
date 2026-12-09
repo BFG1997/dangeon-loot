@@ -67,9 +67,8 @@
 ##    (ступени GHOST_RUNG_ALPHA) — игрока и врагов видно сквозь ближние стены.
 ## ШАГ 43 (этап «чистый кадр»):
 ## 1) перекрытие обзора — «лестница» прозрачности (3 ступени) с гистерезисом
-##    и плавным восстановлением; сектор стен «между камерой и героем» при
-##    повёрнутой камере; крупный реквизит/факелы гаснут вместе со стеной;
-##    тёмный ореол героя для контраста за полупрозрачным фасадом;
+##    и плавным восстановлением; крупный реквизит/факелы гаснут вместе со
+##    стеной; ракурс фиксирован, дополнительные сектора поворота не нужны;
 ## 2) свет: канвы этажей нейтрально-холодные, факелы без пересветов,
 ##    свет героя без жёлтого налёта (атласы пола/стен успокоены в
 ##    tools/gen_visual_step43.py — шум/полосы/неоновые «glow»-тайлы).
@@ -135,8 +134,8 @@ const CAMERA_ZOOM := 2.0       # камера в подземелье ближе
 ## стены — БЛОКАМИ: ромб-верх + два видимых фасада. Сетка игры остаётся
 ## квадратной: все переводы «сетка <-> мир» идут через
 ## TileMapLayer.map_to_local / local_to_map (см. iso_pos/_tile_at).
-## Ввод и бой работают в ЭКРАННЫХ координатах — WASD ощущается как в мире,
-## а логика (комнаты, ключи, двери, сундуки, ИИ) не меняется вовсе.
+## Ввод и бой используют стабильные координаты уровня: экранные оси WASD
+## совпадают с ними, а логика (комнаты, ключи, двери, сундуки, ИИ) не меняется.
 ## Шаг 38: атласы 2x — клетка TileSet 32x16, слой ужат вдвое (scale 0.5):
 ## ISO_WALL_H — ВЫСОТА ФАСАДА СТЕНЫ В МИРЕ, px. Шаг 42: стены вдвое выше
 ## (32 px вместо 16): в атласе 64 текселя фасада (тайл 32x80 при x2-атласе),
@@ -145,11 +144,11 @@ const ISO_WALL_H := 32         # высота фасада стены в мир�
 const ISO_TEX_SCALE := 0.5     # слой TileMapLayer ужат: атлас 2x
 const ISO_FLOOR_TEX := "res://assets/tilesets/dungeon_tiles_iso_floor.png"
 const ISO_WALL_TEX := "res://assets/tilesets/dungeon_tiles_iso_wall.png"
-## Сдвиг текстуры блока: ромб клетки лежит в НИЖНЕЙ части региона 32x48.
-## Сдвиг текстуры блока стены: ромб-верх совпадает с клеткой, фасад
-## свисает ВНИЗ на ISO_WALL_H. Общий вид: (0, ISO_WALL_H) — при высоте 32
-## сдвиг 32 (атласные px), при 16 было (0, 16).
+## Положительный texture_origin поднимает высокий блок: верхняя грань
+## находится на -(ISO_WALL_H + 4), нижняя передняя кромка — на +4 мировых px.
+## WallBody и WallTop сортируются по этой кромке, а не по центру верхней грани.
 const ISO_WALL_ORIGIN := Vector2i(0, 32)
+const ISO_WALL_SORT_ORIGIN := 8
 ## Шаг 37/38: ОКНА — ряды 26..41 атласа стен (16 тем x 3 варианта:
 ## арка/решёт/роза), стекло светится цветом темы. Окно появляется только
 ## на стенах, чей фасад смотрит в помещение, с шансом WINDOW_CHANCE %.
@@ -174,27 +173,20 @@ const STAIRS_ISO_OFF := -21.0  # лестницы 56x68 (посадка чуть
 const STAIRS_WORLD_H := 50.0
 const PORTAL_ISO_OFF := -11.5  # кольцо портала 60x36 на полу
 
-## Шаг 38/43: ПЕРЕКРЫТИЕ ОБЗОРА. Стена/дверь/крупный реквизит гаснет, когда
-## за её фасадом (сущность к северу от стены) стоит герой, враг или союзник.
-## Силуэт блока 2:1 покрывает клетки к югу-востоку (GHOST_OFFSETS; замер
-## шага 43 добавил дальнюю диагональ (3,3) — высокую куклу накрывает и она).
+## ПЕРЕКРЫТИЕ ОБЗОРА. Стены выбираются по фактическому пересечению видимого
+## блока (-36..+4 px) с силуэтом сущности. GHOST_OFFSETS используется только
+## для локального затухания реквизита, а не для определения стен.
 ## ШАГ 43: вместо мгновенного переключения — «лестница» прозрачности
-## (3 ступени), гистерезис входа/выхода и плавное восстановление; при
-## повёрнутой камере (|yaw| > 60° от вида по умолчанию) дополнительно
-## гаснут стены сектора «между камерой и героем» — комната не превращается
-## в «стену перед носом». Коллизии, навигация и интерактив не меняются.
+## (3 ступени), гистерезис входа/выхода и плавное восстановление.
+## Набор зависит только от фиксированного ракурса и положения сущностей.
+## Коллизии, навигация и интерактив не меняются.
 const GHOST_RUNG_ALPHA := [1.0, 0.72, 0.5, 0.36]  # ступени; 0 = непрозрачно
 const GHOST_RUNG_DOWN := 0.09      # сек на ступень при скрытии
 const GHOST_RUNG_UP := 0.13        # сек на ступень при восстановлении
 const GHOST_ENTER_HOLD := 0.12     # гистерезис: «хотим» до старта скрытия
 const GHOST_EXIT_HOLD := 0.45      # гистерезис: «не хотим» до возврата
 const GHOST_TICK_EVERY := 3        # кадров физики между пересчётами (~20 Гц)
-## Сектор «между камерой и героем» при повёрнутой камере: стены в радиусе
-## GHOST_NEAR_R клеток, ближе к камере (o·near >= 8 px), поперёк не шире
-## GHOST_NEAR_PERP клеток — гаснут ТОЛЬКО для обзора.
-const GHOST_NEAR_R := 9
-const GHOST_NEAR_PERP := 5.5
-const GHOST_NEAR_COS := 0.5        # |cos(yaw)| < 0.5 — камера сбоку/сзади
+const GHOST_NEAR_R := 9            # радиус сущностей, влияющих на cutaway
 ## ШАГ 44: верхняя ступень ghost-лестницы — CUTAWAY: вместо полупрозрачной
 ## стены ставятся cut-координаты атласа (нижние ряды-копии с прозрачным
 ## верхом и сохранённой нижней кромкой; gen_visual_step44.py). Герой виден
@@ -368,7 +360,8 @@ const RESPAWN_HINT := "Ты очнулся в замке. Подземелье �
 var _world: Node2D = null
 var _level_root: Node2D = null       # содержимое этажа (пересоздаётся)
 var _fx: Node2D = null               # частицы/цифры урона поверх этажа
-var _ground: TileMapLayer = null
+var _ground: TileMapLayer = null       # Floor: единственная обычная поверхность
+var _wall_body: TileMapLayer = null    # WallBody/WallTop + физический ромб
 var _entities: Node2D = null
 var player: CharacterBody2D = null
 var _player_sprite = null              # шаг 40: кукла CharDoll (или запасной AnimatedSprite2D)
@@ -484,12 +477,8 @@ var _dialogue_closed_at := -10000
 var _player_dead := false
 var _death_layer: CanvasLayer = null
 var _player_flash_tween: Tween
-## Шаг 41: вращение камеры зажатым КОЛЕСИКОМ мыши — орбита вокруг героя.
-var _cam_drag := false               # колесо зажато — тянем вращение
-var _cam_yaw := 0.0                  # горизонтальный азимут вокруг camera pivot
-var _cam_yaw_to := 0.0               # совместимость с тестами; инерции нет
-var _cam_anchor := Vector2.ZERO       # плавный анкер камеры (быв. smoothing)
-const CAM_ROT_SENS := 0.0042         # рад на пиксель горизонтали мыши
+## Фиксированный изометрический ракурс: Camera2D только следует за героем.
+var _cam_anchor := Vector2.ZERO
 ## Шаг 41: синхронизация урона с АКТИВНОЙ фазой замаха куклы — удар
 ## «навис» и обрушивается в момент замаха, а не мгновенно по кнопке.
 var _pending_strike := {}            # {"dir": Vector2, "left": сек, ...}
@@ -711,6 +700,7 @@ func _load_floor(floor_num: int) -> void:
     # Шаг 36: в изометрии карта — РОМБ: от (0,0) вверху до юго-восточного
     # угла внизу; шире за счёт левого/правого крыльев (линии x=const).
     var bg := ColorRect.new()
+    bg.z_index = -3
     bg.color = Color(0.015, 0.012, 0.022)
     bg.position = Vector2(-float(DungeonBestiary.MAP_H) * 8.0 - 140.0,
         -float(ISO_WALL_H) - 100.0)
@@ -785,7 +775,6 @@ func _clear_level() -> void:
     _foes.clear()
     _pending_strike = {}
     _lmb_held = false
-    _cam_drag = false
     HeroNav.reset_all(self)
     _boss_hostile = false
     _boss_dialog_done = false
@@ -807,6 +796,7 @@ func _clear_level() -> void:
         _level_root.queue_free()
     _level_root = null
     _ground = null
+    _wall_body = null
     _entities = null
     # шаг 41: камера живёт вне мира (walk_view) — убираем за собой
     if _camera != null and is_instance_valid(_camera):
@@ -814,11 +804,8 @@ func _clear_level() -> void:
     _camera = null
     player = null
 
-## Шаг 36/38: изометрический тайлсет HD (2x). Два источника: полы-ромбы
-## 32x16 и стены-блоки 32x48 с ромбом-верхом и фасадами; координаты клеток
-## — логические (как в атласе шага 35). Слой TileMapLayer ужат вдвое
-## (ISO_TEX_SCALE) — мир прежний, плотность текселей удвоена.
-## Коллизия стен — РОМБ клетки (в локальных координатах слоя: 2x).
+## Floor отделён от непроходимых блоков. WallTop остаётся верхней частью
+## WallBody: обе части имеют один физический ромб и один сортировочный origin.
 func _build_tiles() -> void:
     var tileset := TileSet.new()
     tileset.tile_size = Vector2i(32, 16)
@@ -826,19 +813,14 @@ func _build_tiles() -> void:
     tileset.tile_layout = TileSet.TILE_LAYOUT_DIAMOND_DOWN
     tileset.add_physics_layer()
     tileset.set_physics_layer_collision_layer(0, 1)
-    # пол: ромбы 32x16
     var floor_src := TileSetAtlasSource.new()
     floor_src.texture = load(ISO_FLOOR_TEX)
     floor_src.texture_region_size = Vector2i(32, 16)
     _tile_source_id = tileset.add_source(floor_src)
-    # стены: блоки 32x48 — ромб-верх + фасады (высота ISO_WALL_H в мире)
     var wall_src := TileSetAtlasSource.new()
     wall_src.texture = load(ISO_WALL_TEX)
     wall_src.texture_region_size = Vector2i(32, 2 * (8 + ISO_WALL_H))
     _wall_source_id = tileset.add_source(wall_src)
-    # шаг 44: cutaway-ряды дописаны во вторую половину атласа стен
-    # (gen_visual_step44.py); если атлас старый (без копий) — fallback на
-    # альфа-ступень, игра работает как в шаге 43
     var wall_rows := int((wall_src.texture as Texture2D).get_height()
         / wall_src.texture_region_size.y)
     if wall_rows >= 2 * 42 and wall_rows % 2 == 0:
@@ -846,79 +828,70 @@ func _build_tiles() -> void:
     var diamond := PackedVector2Array([
         Vector2(-16, 0), Vector2(0, -8), Vector2(16, 0), Vector2(0, 8),
     ])
-    _ground = TileMapLayer.new()
-    _ground.name = "Ground"
-    _ground.tile_set = tileset
-    # шаг 38: атлас 2x — слой рисуется ужатым вдвое (мир не меняется)
-    _ground.scale = Vector2(ISO_TEX_SCALE, ISO_TEX_SCALE)
-    # шаг 36: Y-sort — стены-блоки и сущности сортируются ВМЕСТЕ:
-    # герой за стеной прячется за фасадом, перед стеной — виден целиком
     _level_root.y_sort_enabled = true
-    _ground.y_sort_enabled = true
-    _level_root.add_child(_ground)
-    # РАБОТА НАД ОШИБКАМИ (п.4): атлас полов с рядом «дыры» (>= 27 рядов)?
-    # В headless-прогонах текстура — рендер-заглушка (высота 0) — верим
-    # поставляемому атласу (расширен рядом 26 с дырой).
+    _ground = _make_tile_layer("Floor", tileset, false)
+    _ground.z_index = -2
+    _wall_body = _make_tile_layer("WallBody", tileset, true)
+
     var floor_rows := int((floor_src.texture as Texture2D).get_height()
         / floor_src.texture_region_size.y)
     _hole_tile_ok = floor_rows >= 27 or floor_rows <= 0
-    # тайлы создаются по мере встречи в сетке (шаг 15: стены/полы — из темы)
     var created_floor := {}
     var created_wall := {}
     for y in DungeonBestiary.MAP_H:
         for x in DungeonBestiary.MAP_W:
             var symbol: String = _grid[y][x]
             var coords := _tile_coord(symbol, x, y)
+            var cell := Vector2i(x, y)
             if symbol == "<" or symbol == ">":
-                # РАБОТА НАД ОШИБКАМИ (п.3/п.5): ЛЕСТНИЦА — ТВЁРДАЯ КЛЕТКА:
-                # свой тайл пола (вверх — ступени, вниз — ДЫРА В ПОЛУ) плюс
-                # коллизия-ромб: сквозь лестницу больше не пройти насквозь.
-                # Вход на этаж — клик/Е по зоне лестницы (см. _on_stairs_input)
                 if not created_floor.has(coords):
                     floor_src.create_tile(coords)
                     var sdata := floor_src.get_tile_data(coords, 0)
                     sdata.add_collision_polygon(0)
                     sdata.set_collision_polygon_points(0, 0, diamond)
                     created_floor[coords] = true
-                _ground.set_cell(Vector2i(x, y), _tile_source_id, coords)
+                _ground.set_cell(cell, _tile_source_id, coords)
             elif DungeonBestiary.SOLID.contains(symbol):
                 if not created_wall.has(coords):
                     wall_src.create_tile(coords)
-                    var data := wall_src.get_tile_data(coords, 0)
-                    data.texture_origin = ISO_WALL_ORIGIN
-                    data.add_collision_polygon(0)
-                    data.set_collision_polygon_points(0, 0, diamond)
+                    _setup_wall_tile(wall_src.get_tile_data(coords, 0), diamond)
                     _make_ghost_alt(wall_src, coords, diamond)
                     if _wall_cut_off > 0:
                         var cut := Vector2i(coords.x, coords.y + _wall_cut_off)
                         wall_src.create_tile(cut)
-                        var cdata := wall_src.get_tile_data(cut, 0)
-                        cdata.texture_origin = ISO_WALL_ORIGIN
-                        cdata.add_collision_polygon(0)
-                        cdata.set_collision_polygon_points(0, 0, diamond)
+                        _setup_wall_tile(wall_src.get_tile_data(cut, 0), diamond)
                     created_wall[coords] = true
-                _ground.set_cell(Vector2i(x, y), _wall_source_id, coords)
-                _wall_cells[Vector2i(x, y)] = coords
+                _wall_body.set_cell(cell, _wall_source_id, coords)
+                _wall_cells[cell] = coords
             else:
                 if not created_floor.has(coords):
                     floor_src.create_tile(coords)
                     created_floor[coords] = true
-                _ground.set_cell(Vector2i(x, y), _tile_source_id, coords)
+                _ground.set_cell(cell, _tile_source_id, coords)
 
-## Шаг 38/43: «призрачные» альтернативы стены — по одной на КАЖДУЮ ступень
-## прозрачности (альтернативные тайлы создаются ПУСТЫМИ: переносим origin,
-## коллизию-ромб). Вызывается строго ОДИН раз на координаты (страховка —
-## created_wall), поэтому без проверок: get_tile_data по несуществующей
-## альтернативе шумит.
+func _make_tile_layer(layer_name: String, tileset: TileSet,
+        sorted: bool) -> TileMapLayer:
+    var layer := TileMapLayer.new()
+    layer.name = layer_name
+    layer.tile_set = tileset
+    layer.scale = Vector2(ISO_TEX_SCALE, ISO_TEX_SCALE)
+    layer.y_sort_enabled = sorted
+    _level_root.add_child(layer)
+    return layer
+
+func _setup_wall_tile(data: TileData, diamond: PackedVector2Array) -> void:
+    data.texture_origin = ISO_WALL_ORIGIN
+    data.y_sort_origin = ISO_WALL_SORT_ORIGIN
+    data.add_collision_polygon(0)
+    data.set_collision_polygon_points(0, 0, diamond)
+
 func _make_ghost_alt(wall_src: TileSetAtlasSource, coords: Vector2i,
         diamond: PackedVector2Array) -> void:
     for rung in range(1, GHOST_RUNG_ALPHA.size()):
         wall_src.create_alternative_tile(coords, rung)
-        var gdata := wall_src.get_tile_data(coords, rung)
-        gdata.texture_origin = ISO_WALL_ORIGIN
-        gdata.add_collision_polygon(0)
-        gdata.set_collision_polygon_points(0, 0, diamond)
-        gdata.modulate = Color(1, 1, 1, GHOST_RUNG_ALPHA[rung])
+        var data := wall_src.get_tile_data(coords, rung)
+        _setup_wall_tile(data, diamond)
+        data.modulate = Color(1, 1, 1, GHOST_RUNG_ALPHA[rung])
 
 ## Символ сетки -> координаты атласа (шаг 15). Стены/полы/свечение — из
 ## темы этажа; полы таскаются по хэшу клетки, чтобы кладка не монотонила.
@@ -1195,15 +1168,14 @@ func _tile_at(pos: Vector2) -> Vector2i:
         return Vector2i(int(floor(pos.x / 16.0)), int(floor(pos.y / 16.0)))
     return _ground.local_to_map(pos / ISO_TEX_SCALE)
 
-## Ноги сущности: чуть ниже центра ромба — точка остаётся внутри своей
-## клетки (важно для _tile_is_solid под ногами).
+## Корень сущности — точка контакта ступней с центром ромба пола.
 func _feet_pos(tile: Vector2) -> Vector2:
-    return iso_pos(tile) + Vector2(0, 2)
+    return iso_pos(tile)
 
 func _add_shadow(parent: Node2D, width_scale: float = 1.0) -> void:
     var sh := Sprite2D.new()
     sh.texture = _shadow_tex
-    sh.position = Vector2(0, 2)
+    sh.position = Vector2.ZERO
     sh.scale = Vector2(width_scale, 1.0)
     parent.add_child(sh)
 
@@ -1818,12 +1790,12 @@ func _facade_poly(side: String) -> PackedVector2Array:
 ## начинаются ниже верхней части рамы и не вытянуты на всю его высоту.
 const DOOR_FACADE_OFF_NS := Vector2(-6.0, -13.5)  # порог на нижней кромке фасада
 const DOOR_FACADE_OFF_EW := Vector2(6.0, -13.5)
-## Сортировочный сдвиг узла двери (вместо z_index!): узел на cy+3.9
+## Сортировочный сдвиг узла двери (вместо z_index!): узел на cy+4.1
 ## рисуется ПОСЛЕ тайла стены своей клетки (cy) и ДО тайла-соседа
 ## (i+1, j) и сущностей южнее (cy+4) — герой перед дверью закрывает её,
 ## герой за дверью прячется за ней. Прежний z_index=2 рисовал дверь
 ## ПОВЕРХ героя, стоящего перед проёмом.
-const DOOR_SORT_DY := 3.9
+const DOOR_SORT_DY := 4.1
 
 func _spawn_doors(level: Dictionary) -> void:
     # Двери ДВУХ видов: запертые «D» (ключ) и обычные «d» (бесплатно).
@@ -1986,15 +1958,18 @@ func _finish_door_open(rec: Dictionary) -> void:
         _set_grid_cell(t, ".")
         _wall_cells.erase(t)
         _ghost_cells.erase(t)
+        _wall_body.erase_cell(t)
         _ground.set_cell(t, _tile_source_id, _tile_coord(".", t.x, t.y))
     var nav_cells := {}
+    var doorway_cells := {}
     for tile_v in rec.get("tiles", [rec["tile"]]):
         var t: Vector2i = tile_v
+        doorway_cells[t] = true
         for dy in range(-1, 2):
             for dx in range(-1, 2):
                 nav_cells[t + Vector2i(dx, dy)] = true
     for cell: Vector2i in nav_cells:
-        FoeNav.open_cell(self, cell)
+        FoeNav.open_cell(self, cell, doorway_cells.has(cell))
     var pos: Vector2 = rec["pos"]
     # ШАГ 51: ИЗО-дверь НЕ удаляем — открытая дверь (рама + тёмный проём
     # + створка у косяка) остаётся декорацией прохода навсегда.
@@ -2017,32 +1992,30 @@ func _give_key_drop(pos: Vector2, hint: String) -> void:
 
 ## ------------------------------------------------ перекрытие обзора (38/43)
 
-## ШАГ 43. Стена/дверь/крупный реквизит гаснут, когда перекрывают сущность:
-## силуэт блока 2:1 покрывает клетки к юго-востоку (GHOST_OFFSETS), и этот
-## набор НЕ зависит от поворота камеры (канвас вращается жёстко — взаимные
-## перекрытия в мировых пикселях инвариантны, замер шага 43). Поэтому герой
-## виден «сквозь стену» при ЛЮБОМ угле орбиты. Дополнительно: при повёрнутой
-## камере (|cos yaw| < GHOST_NEAR_COS) гаснет сектор стен «между камерой и
-## героем» — повёрнутый вид не превращается в «стену перед носом».
+## Стена/дверь гаснет при фактическом перекрытии силуэта сущности.
+## Реквизит использует локальные GHOST_OFFSETS; набор зависит только от
+## фиксированного ракурса и положений сущностей.
 ## Механика: «лестница» прозрачности (альтернативные тайлы 1..3) + гистерезис
 ## входа/выхода; шагает _advance_ghost_ladder каждый физический кадр.
 ## Проверки дёшевы: пересчёт наборов — раз в GHOST_TICK_EVERY кадров (~20 Гц),
 ## тик итерирует только реально затухающие/появляющиеся клетки.
 ## instant=true — применить немедленно без лестницы (тесты).
 func _update_wall_ghosts(instant := false) -> void:
-    if _ground == null or _wall_cells.is_empty():
+    if _wall_body == null or _wall_cells.is_empty():
         return
     if not instant:
         _ghost_tick = (_ghost_tick + 1) % GHOST_TICK_EVERY
         if _ghost_tick != 0:
             return
     var now := Time.get_ticks_msec() / 1000.0
-    # ---- происхождения: герой + живые враги/союзники РЯДОМ с ним (или в бою)
     var origins: Array[Vector2i] = []
+    var subjects: Array[Dictionary] = []
     var hero_pos := Vector2.INF
     if player != null and not _player_dead:
         hero_pos = player.position
         origins.append(_tile_at(hero_pos))
+        subjects.append({"pos": hero_pos, "height": 64.0, "width": 22.0,
+            "hero": true})
     for foe in _foes:
         if bool(foe.get("dead", false)):
             continue
@@ -2051,8 +2024,12 @@ func _update_wall_ghosts(instant := false) -> void:
             continue
         if hero_pos.is_finite() and not bool(foe.get("aggro", false)) \
                 and fnode.position.distance_to(hero_pos) > GHOST_NEAR_R * 16.0:
-            continue   # дальние враги стены не гасят — только «рядом в бою»
+            continue
         origins.append(_tile_at(fnode.position))
+        var foe_scale := maxi(1, int((foe["def"] as Dictionary).get("scale", 1)))
+        subjects.append({"pos": fnode.position,
+            "height": maxf(56.0, CHAR_H * foe_scale + 18.0),
+            "width": maxf(20.0, 12.0 * foe_scale), "hero": false})
     for ally in _minions:
         var an: Node2D = ally.get("node")
         if an != null and is_instance_valid(an):
@@ -2060,38 +2037,20 @@ func _update_wall_ghosts(instant := false) -> void:
                     and an.position.distance_to(hero_pos) > GHOST_NEAR_R * 16.0:
                 continue
             origins.append(_tile_at(an.position))
-    # ---- клетки-«перекрытия» сущностей (для стен и крупного реквизита)
+            subjects.append({"pos": an.position, "height": 56.0, "width": 20.0,
+                "hero": false})
     var covered_tiles := {}
     var want := {}
     for cell: Vector2i in origins:
         for off: Vector2i in GHOST_OFFSETS:
             covered_tiles[cell + off] = true
-    for cell: Vector2i in origins:
-        for off: Vector2i in GHOST_OFFSETS:
-            var w: Vector2i = cell + off
-            if _wall_cells.has(w):
-                want[w] = true
     var hero_covered := false
-    if hero_pos.is_finite():
-        var hcell := _tile_at(hero_pos)
-        for off: Vector2i in GHOST_OFFSETS:
-            if _wall_cells.has(hcell + off):
-                hero_covered = true
-                break
-    # ---- 2) сектор «между камерой и героем» при повёрнутой камере
-    if hero_pos.is_finite() and _cam_side_open():
-        var near_dir := Vector2(0, 1).rotated(-_cam_yaw)
-        var perp := Vector2(-near_dir.y, near_dir.x)
-        var hcell := _tile_at(hero_pos)
-        for dy in range(-GHOST_NEAR_R, GHOST_NEAR_R + 1):
-            for dx in range(-GHOST_NEAR_R, GHOST_NEAR_R + 1):
-                var wc := hcell + Vector2i(dx, dy)
-                if not _wall_cells.has(wc):
-                    continue
-                var o := iso_pos(Vector2(wc)) - hero_pos
-                if o.dot(near_dir) >= 8.0 \
-                        and absf(o.dot(perp)) <= GHOST_NEAR_PERP * 16.0:
-                    want[wc] = true
+    for subject in subjects:
+        var occluders := _occluding_walls(subject["pos"],
+            float(subject["height"]), float(subject["width"]))
+        want.merge(occluders, true)
+        if bool(subject["hero"]) and not occluders.is_empty():
+            hero_covered = true
     # ---- применяем «хотим» к стенам (гистерезис + лестница); изменённая
     # ступень применяется в тайлмап сразу (и в instant-режиме тестов тоже)
     for w: Vector2i in want.keys():
@@ -2125,8 +2084,28 @@ func _update_wall_ghosts(instant := false) -> void:
             continue
         var ptile: Vector2i = rec["tile"]
         _ghost_spr_want(pspr, covered_tiles.has(ptile), now, instant)
-    # ---- тёмный ореол героя: включается, когда героя перекрывает стена
     _hero_occluded = hero_covered
+
+func _occluding_walls(pos: Vector2, height: float, width: float) -> Dictionary:
+    var out := {}
+    var entity_rect := Rect2(pos + Vector2(-width * 0.5, -height),
+        Vector2(width, height + 4.0))
+    var center_cell := _tile_at(pos)
+    var wall_front := float(ISO_WALL_SORT_ORIGIN) * ISO_TEX_SCALE
+    for dy in range(-GHOST_NEAR_R, GHOST_NEAR_R + 1):
+        for dx in range(-GHOST_NEAR_R, GHOST_NEAR_R + 1):
+            var cell := center_cell + Vector2i(dx, dy)
+            if not _wall_cells.has(cell):
+                continue
+            var center := iso_pos(Vector2(cell))
+            if center.y + wall_front <= pos.y:
+                continue
+            var wall_top := -float(ISO_WALL_H) - 4.0
+            var wall_rect := Rect2(center + Vector2(-8.0, wall_top),
+                Vector2(16.0, wall_front - wall_top))
+            if wall_rect.intersects(entity_rect):
+                out[cell] = true
+    return out
 
 func _ghost_state_for(store: Dictionary, key) -> Dictionary:
     var st: Dictionary = store.get(key, {})
@@ -2189,14 +2168,14 @@ func _advance_ghost_ladder(_delta: float) -> void:
 ## сохранённой нижней кромкой), промежуточные — альфа-альтернативы.
 func _apply_wall_rung(cell: Vector2i, rung: int) -> void:
     var coords: Vector2i = _wall_cells.get(cell, Vector2i(-1, -1))
-    if coords.x < 0 or _ground == null:
+    if coords.x < 0 or _wall_body == null:
         return
     var top := GHOST_RUNG_ALPHA.size() - 1
     if rung == top and _wall_cut_off > 0:
-        _ground.set_cell(cell, _wall_source_id,
+        _wall_body.set_cell(cell, _wall_source_id,
             Vector2i(coords.x, coords.y + _wall_cut_off), 0)
     else:
-        _ground.set_cell(cell, _wall_source_id, coords, rung)
+        _wall_body.set_cell(cell, _wall_source_id, coords, rung)
     _wall_rung_shown[cell] = rung
     if rung == 0:
         _wall_rung_shown.erase(cell)
@@ -2204,14 +2183,9 @@ func _apply_wall_rung(cell: Vector2i, rung: int) -> void:
 func _apply_spr_rung(spr: Node2D, rung: int) -> void:
     spr.modulate.a = GHOST_RUNG_ALPHA[rung]
 
-## Камера «сбоку/сзади» (yaw дальше 60° от вида по умолчанию)?
-## cos(yaw) < 0.5: вид 0° закрыт; 60°..300° открыт (90/180/270 и между).
-func _cam_side_open() -> bool:
-    return cos(_cam_yaw) < GHOST_NEAR_COS
-
 ## Немедленное включение/выключение призрака клетки (совместимость с тестами).
 func _set_wall_ghost(cell: Vector2i, on: bool) -> void:
-    if not _wall_cells.has(cell) or _ground == null:
+    if not _wall_cells.has(cell) or _wall_body == null:
         return
     var rung := 0
     if on:
@@ -2372,7 +2346,7 @@ func _build_player(spawn_tile: Vector2i) -> void:
     var circle := CircleShape2D.new()
     circle.radius = 5.0
     shape.shape = circle
-    shape.position = Vector2(0, 3)
+    shape.position = Vector2.ZERO
     player.add_child(shape)
     _add_shadow(player, 0.9)
     # шаг 40: объёмная кукла героя (лист-образ задаёт стиль 3D-модели)
@@ -2383,7 +2357,7 @@ func _build_player(spawn_tile: Vector2i) -> void:
         # мест в диораме нет — прежний плоский спрайт (страховка ёмкости)
         var legacy := AnimatedSprite2D.new()
         legacy.sprite_frames = _make_frames(_hero_sheet_tex)
-        legacy.position = Vector2(0, -CHAR_H / 2.0 + 3.0)
+        legacy.position = Vector2(0, -CHAR_H / 2.0)
         legacy.play("idle_down")
         _player_sprite = legacy
     player.add_child(_player_sprite)
@@ -2429,10 +2403,11 @@ func _build_player(spawn_tile: Vector2i) -> void:
     _camera.limit_right = int(map_tr.x + 8.0)
     _camera.limit_top = int(map_tl.y - float(ISO_WALL_H) - 14.0)
     _camera.limit_bottom = int(map_br.y + 30.0)
-    # ШАГ 41: камера живёт ПОВЕРХ вращаемого мира (_walk_view), а не в нём:
-    # Camera2D в 4.x игнорирует rotation, поэтому «поворот камеры» — это
-    # поворот КААНВАСА мира вокруг героя (_update_camera_orbit), а камера
-    # остаётся некрученой и следует за героем плавно (свой анкер).
+    # Камера и мир имеют постоянную ориентацию; плавность задаёт _cam_anchor.
+    _camera.rotation = 0.0
+    _world.position = Vector2.ZERO
+    _world.rotation = 0.0
+    _world.skew = 0.0
     _camera.position_smoothing_enabled = false
     _cam_anchor = player.position
     _camera.position = _cam_anchor
@@ -2471,7 +2446,6 @@ func _physics_process(delta: float) -> void:
     else:
         player.velocity = Vector2.ZERO
         _lmb_held = false
-        _cam_drag = false
         HeroNav.reset_all(self)
     if _spell_cd > 0.0:
         _spell_cd = maxf(0.0, _spell_cd - delta)
@@ -2512,7 +2486,7 @@ func _physics_process(delta: float) -> void:
     if _aim_window > 0.0:
         _aim_window = maxf(0.0, _aim_window - delta)   # шаг 45: окно взгляда
     _update_walk_anim(delta, moving, dir)
-    _update_camera_orbit(delta)   # шаг 41: орбита камеры зажатым колесиком
+    _update_camera(delta)
     _update_aim()                 # шаг 45: взгляд на прицеле в окне атаки
     _update_pending_strike(delta)  # шаг 41: урон — в активной фазе замаха
     _update_foes(delta)
@@ -2655,13 +2629,8 @@ const USE_R := 24.0
 func _use_near_or_hint(use_call: Callable, pos: Vector2) -> void:
     HeroNav.try_use_near(self, use_call, pos)
 
-## Точка клика в координатах мира (с учётом поворота камеры).
-## ШАГ 48: сущности живут в ЛОКАЛЬНЫХ координатах _world, а поворот
-## орбиты камеры реализован вращением САМОГО УЗЛА _world вокруг анкера
-## (_update_camera_orbit). Поэтому после снятия канвас-трансформации
-## камеры нужно ещё снять поворот мира — иначе при повёрнутой камере
-## «мировая точка под курсором» уезжает на сотни пикселей (замер зонда:
-## при yaw 90° ошибка 235 px), и луч мага/клики мимо курсора.
+## Точка клика в стабильных координатах уровня. Снимаем канвас камеры и
+## transform мира отдельно; масштабирование SubViewport учитывает canvas.
 func _walk_pos_to_world(view_pos: Vector2) -> Vector2:
     if _walk_view == null:
         return Vector2.INF
@@ -4529,73 +4498,41 @@ func _update_hero_flicker() -> void:
 
 func _notification(what: int) -> void:
     if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
-        _cam_drag = false
         _lmb_held = false
         HeroNav.reset_all(self)
 
 ## Шаг 27: двойной тап направления — рывок (как в мире; отдельный _input,
 ## потому что движение в данже ловится и когда курсор над экраном ходьбы).
 func _input(event: InputEvent) -> void:
-    # ШАГ 41: вращение камеры — зажатое КОЛЕСИКО мыши + горизонтальный тяг.
-    # Колесо не активирует атаки/способности/UI (удар и приёмы — на ЛКМ/клавишах,
-    # зона кликов интерактива — по ЛКМ), а вращение прекращается СРАЗУ
-    # при отпускании (в _physics_process есть страховка потери фокуса).
-    if event is InputEventMouseButton \
-            and (event as InputEventMouseButton).button_index \
-                == MOUSE_BUTTON_MIDDLE:
-        _cam_drag = (event as InputEventMouseButton).pressed
-        return
-    if event is InputEventMouseMotion and _cam_drag:
-        _cam_yaw += (event as InputEventMouseMotion).relative.x * CAM_ROT_SENS
-        _cam_yaw_to = _cam_yaw
-        _ghost_tick = GHOST_TICK_EVERY - 1
-        return
     if event.is_echo() or not event.is_pressed() or _player_dead:
         return
     if _dialogue.visible or _inventory_ui.visible:
         return
-    # Двойной тап направления использует ту же камера-относительную рамку,
-    # что и обычное WASD-движение.
+    # Двойной тап использует ту же фиксированную экранную рамку, что и WASD.
     var dash_frame := Callable(self, "_screen_dir_to_world")
     for action in ["move_left", "move_right", "move_up", "move_down"]:
         if event.is_action_pressed(action):
             Combat.on_direction_tap(self, StringName(action), dash_frame)
 
-## Шаг 41: орбита камеры зажатым колесиком. Camera2D в 4.x игнорирует
-## rotation, поэтому «камера вращается вокруг героя» реализована поворотом
-## КААНВАСА мира вокруг плавного анкера камеры (камера сама не крутится и
-## не вертит модель героя произвольно — вращается весь мир, как диорама на
-## поворотном столе). Прицеливание (курсор), снаряды и хитбоксы
-## пересчитываются автоматически: канвас-трансформация учитывает поворот.
-func _update_camera_orbit(delta: float) -> void:
+## Фиксированный ракурс: меняется только позиция камеры, не её направление
+## и не transform уровня. Телепорт/смена этажа не вызывают длинного догона.
+func _update_camera(delta: float) -> void:
     if _camera == null or not is_instance_valid(_camera) or player == null:
         return
-    # потеря фокуса/отпускание кнопки вне окна — вращение стопается
-    if _cam_drag and not Game.under_test(self) \
-            and not (Input.get_mouse_button_mask()
-            & MOUSE_BUTTON_MASK_MIDDLE):
-        _cam_drag = false
-    var old_yaw := _cam_yaw
-    _cam_yaw = _cam_yaw_to
-    if not is_equal_approx(old_yaw, _cam_yaw):
-        _ghost_tick = GHOST_TICK_EVERY - 1
-    # анкер камеры — плавное следование за героем (прежний smoothing 6/с)
     if _cam_anchor.distance_to(player.position) > 400.0:
-        _cam_anchor = player.position   # смена этажа/телепорт — без льюпа
+        _cam_anchor = player.position
     else:
         _cam_anchor = _cam_anchor.lerp(player.position,
                 clampf(6.0 * delta, 0.0, 1.0))
     _camera.position = _cam_anchor
-    # поворот мира вокруг анкера: T(v) = R(yaw)·(v − p) + p
-    _world.rotation = _cam_yaw
-    _world.position = _cam_anchor - _cam_anchor.rotated(_cam_yaw)
+    _camera.rotation = 0.0
+    _world.position = Vector2.ZERO
+    _world.rotation = 0.0
+    _world.skew = 0.0
 
-## Направление «экранных» осей -> мировое при текущем повороте камеры:
-## W всегда «вверх по экрану», независимо от угла орбиты (последовательное
-## поведение при любом угле; при нулевом — в точности прежние оси мира).
-## Используется обычным WASD-контроллером и рывком по двойному тапу.
+## Экранные оси совпадают со стабильными осями уровня: W=(0,-1), D=(1,0).
 func _screen_dir_to_world(v: Vector2) -> Vector2:
-    return v.rotated(-_cam_yaw)
+    return v.limit_length(1.0)
 
 ## ШАГ 42: кадр ВЗГЛЯДА. Экранный вектор v (W = (0,-1), D = (1,0), ...)
 ## переводится в мировое движение ОТНОСИТЕЛЬНО НАПРАВЛЕНИЯ ВЗГЛЯДА героя:
@@ -4616,8 +4553,8 @@ func _look_dir_to_world(v: Vector2) -> Vector2:
     # комбинированные клавиши: длина не больше 1 — диагональ не быстрее
     return move.limit_length(1.0)
 
-## Шаг 41/45: мировая точка под курсором (с учётом положения И поворота
-## камеры) — для прицеливания и попаданий. В тестах _aim_override играет
+## Мировая точка под курсором при фиксированном ракурсе — для прицеливания
+## и попаданий. В тестах _aim_override играет
 ## роль курсора (headless: мыши нет — курсор по умолчанию (0,0) и
 ## сбивал бы команды удержания).
 func _mouse_world() -> Vector2:
@@ -4804,9 +4741,6 @@ func _refresh_controls_hint() -> void:
     for action in Controls.get_actions():
         _hud_hint.tooltip_text += Controls.get_action_label(action) + ": " \
             + Controls.get_binding_text(action) + "\n"
-    # шаг 41: орбита камеры зажатым колесиком (без переназначения)
-    _hud_hint.tooltip_text += "Вращение камеры: " \
-        + "зажать колесо мыши + тянуть\n"
     _show_hint(Controls.get_hud_hint(
         String(Game.ability_info("q").get("kind", "")) == "spell",
         String(Game.ability_info("q").get("hint", "")),

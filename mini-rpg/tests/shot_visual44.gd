@@ -39,13 +39,9 @@ func _ready() -> void:
         await get_tree().create_timer(1.6).timeout
         await snap(out_dir + "/v2_occlusion.png")
 
-    # 3) противоположный ракурс (камера повёрнута на 180°)
-    dungeon._cam_yaw_to = PI
-    dungeon._cam_yaw = PI
+    # 3) повторный кадр того же фиксированного ракурса
     await get_tree().create_timer(1.2).timeout
-    await snap(out_dir + "/v3_opposite.png")
-    dungeon._cam_yaw_to = 0.0
-    dungeon._cam_yaw = 0.0
+    await snap(out_dir + "/v3_fixed.png")
 
     # 4) участок с факелом
     var torch: Node2D = null

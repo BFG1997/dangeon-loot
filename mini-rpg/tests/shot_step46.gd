@@ -1,7 +1,7 @@
 ## ШАГ 46 — съёмка ГИБРИДА в РЕАЛЬНОЙ игре (opengl3): WASD-бег во всех
 ## направлениях (настоящие клавиши через parse_input_event), прерывание
 ## клик-маршрута клавишей, приоритет клика при удерживаемом WASD, возврат
-## управления по смене направления, рывок двойным тапом, поворот камеры
+## управления по смене направления, рывок двойным тапом, фиксированная камера
 ## колесом при активном WASD, Shift-удар на месте в движении.
 ## Запуск: godot --path . --rendering-driver opengl3 res://tests/shot_step46.tscn
 extends Node
@@ -179,7 +179,7 @@ func _ready() -> void:
         await frames(8)
         print("retake displacement: ", (d.player.position - pos_before).length())
 
-        # ---------- 4. поворот камеры колесом при WASD ----------
+        # ---------- 4. неизменная камера при событиях колесика и WASD ----------
         var evd := InputEventMouseButton.new()
         evd.button_index = MOUSE_BUTTON_MIDDLE
         evd.pressed = true
@@ -195,18 +195,18 @@ func _ready() -> void:
         evd2.position = Vector2(490, 300) * _in_scale
         Input.parse_input_event(evd2)
         await frames(3)
-        print("cam_yaw_to=", d._cam_yaw_to)
+        print("fixed world rotation=", d._world.rotation)
         key(KEY_W, true)
         await frames(30)
-        print("W with rotated cam: vel=", d.player.velocity,
-                " (want west-ish on screen)")
-        await snap(SHOT_DIR + "/step46_camera_rotated_wasd.png")
-        # клик при повёрнутой камере
+        print("W with fixed cam: vel=", d.player.velocity,
+                " (want screen up)")
+        await snap(SHOT_DIR + "/step46_camera_fixed_wasd.png")
+        # клик при фиксированной камере
         var t4: Vector2 = floor_point(d, d.player.position, 100.0)
         mouse_to(d, t4)
         await click_and_release(d, t4)
         await get_tree().create_timer(0.06).timeout
-        await snap(SHOT_DIR + "/step46_click_rotated_cam.png")
+        await snap(SHOT_DIR + "/step46_click_fixed_cam.png")
         key(KEY_W, false)
         await frames(10)
         # вернуть камеру

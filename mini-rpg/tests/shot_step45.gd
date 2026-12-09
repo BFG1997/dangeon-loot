@@ -1,6 +1,6 @@
 ## ШАГ 45 — съёмка в РЕАЛЬНОЙ игре (opengl3): клик по полу, бег за
 ## курсором (удержание), клик по врагу (сближение и удар), Shift-удар на
-## месте, поворот камеры колесом, сундук издалека. События мыши — НАСТОЯЩИЕ
+## месте, фиксированная камера при событиях колесика, сундук издалека. События мыши — НАСТОЯЩИЕ
 ## (Input.parse_input_event; клик «зажат» ровно между двумя тиками,
 ## снимки — уже после отпускания), скриншоты — на ключевых кадрах.
 ## Запуск: godot --path . --rendering-driver opengl3 res://tests/shot_step45.tscn
@@ -165,7 +165,7 @@ func _ready() -> void:
         print("shift attack: moved=", d.player.position.distance_to(before),
                         " cd=", d._strike_cd)
 
-        # ---------- 5. колесо: поворот камеры без команды движения ----------
+        # ---------- 5. колесико: фиксированная камера без команды движения ----------
         HeroNav.reset(d)
         var rot_before: Vector2 = d.player.position
         var mid := InputEventMouseButton.new()
@@ -185,12 +185,11 @@ func _ready() -> void:
         mid_up.pressed = false
         Input.parse_input_event(mid_up)
         await get_tree().create_timer(0.5).timeout
-        await snap(SHOT_DIR + "/step45_camera_rot.png")
-        print("camera rotated: yaw=", d._cam_yaw, " hero moved=",
+        await snap(SHOT_DIR + "/step45_camera_fixed.png")
+        print("camera fixed: world rotation=", d._world.rotation, " hero moved=",
                         d.player.position.distance_to(rot_before),
                         " mode=", d._cmd_mode)
         HeroNav.reset(d)
-        d._cam_yaw_to = 0.0
         await get_tree().create_timer(0.8).timeout
 
         # ---------- 6. сундук издалека: подойти и открыть (ближайший) ----------

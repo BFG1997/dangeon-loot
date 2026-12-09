@@ -1,6 +1,6 @@
 ## Шаг 41 — десять исправлений данжа: тёмные круги, пол/стены/лестницы,
-## поворот за курсором, хитбоксы удара, провалы под пол, орбита камеры
-## зажатым колесиком, просторные коридоры, анимации атак по типу, оружие
+## поворот за курсором, хитбоксы удара, провалы под пол, фиксированная
+## изометрическая камера, просторные коридоры, анимации атак по типу, оружие
 ## в руке. Проверки — фактические, в собранной сцене данжа.
 ## Запуск: godot --headless --path . res://tests/step41_test.tscn
 extends Node
@@ -345,57 +345,32 @@ func _ready() -> void:
         check("живой враг стоит на проходимой клетке",
             not dungeon._tile_is_solid(fn.position))
 
-    # ================== 8. орбита камеры зажатым колесиком ===============
-    # событие «колесо зажато» + тяг -> угол растёт; отпустили — стоп
-    var yaw0: float = dungeon._cam_yaw
+    # ================== 8. фиксированная изометрическая камера ===========
+    var world_before: Transform2D = dungeon._world.global_transform
+    var zoom_before: Vector2 = dungeon._camera.zoom
     var ev_down := InputEventMouseButton.new()
     ev_down.button_index = MOUSE_BUTTON_MIDDLE
     ev_down.pressed = true
     dungeon._input(ev_down)
     var ev_move := InputEventMouseMotion.new()
-    ev_move.relative = Vector2(300.0, 0.0)
+    ev_move.relative = Vector2(300.0, 120.0)
     dungeon._input(ev_move)
-    check("тяг мышью при зажатом колесике меняет целевой угол",
-        absf(dungeon._cam_yaw_to - yaw0) > 1.0)
-    var yaw_partial: float = dungeon._cam_yaw
-    for i in range(6):
-        await get_tree().physics_frame
-        yaw_partial = dungeon._cam_yaw
-    check("камера доворачивается плавно (частями, не мгновенно)",
-        absf(yaw_partial - yaw0) > 0.3
-            and absf(yaw_partial - yaw0) < absf(dungeon._cam_yaw_to - yaw0) - 0.1)
-    for i in range(40):
-        await get_tree().physics_frame
-    check("мир повёрнут вокруг героя (canvas-поворот)",
-        dungeon._world.rotation != 0.0)
-    check("камера не крутится сама и следует за героем",
-        absf(dungeon._camera.rotation) < 0.001
-            and dungeon._camera.position.distance_to(dungeon.player.position) < 60.0)
-    # отпустили — вращение прекратилось
-    var ev_up := InputEventMouseButton.new()
-    ev_up.button_index = MOUSE_BUTTON_MIDDLE
-    ev_up.pressed = false
-    dungeon._input(ev_up)
-    dungeon._cam_yaw_to = dungeon._cam_yaw
+    ev_down.pressed = false
+    dungeon._input(ev_down)
     for i in range(10):
         await get_tree().physics_frame
-    check("после отпускания колесика вращение остановилось",
-        absf(dungeon._cam_yaw - dungeon._cam_yaw_to) < 0.001)
-    # WASD-осям поворот не мешает: экранная ось -> мировая, повёрнутая
+    check("средняя кнопка и тяг не вращают ни камеру, ни мир",
+        dungeon._camera.rotation == 0.0
+            and dungeon._world.global_transform.is_equal_approx(world_before))
+    check("фиксированная камера следует за героем",
+        dungeon._camera.position.distance_to(dungeon.player.position) < 60.0)
     var s2w: Vector2 = dungeon._screen_dir_to_world(Vector2(0, -1))
-    check("экранное «вверх» переводится в мировую ось с поворотом",
-        absf(s2w.angle_to(Vector2(0, -1).rotated(-dungeon._cam_yaw))) < 0.01)
-    # прицел по-прежнему работает: мировая точка «мыши» через canvas
+    check("экранное «вверх» — постоянная мировая ось",
+        s2w.distance_to(Vector2.UP) < 0.001)
     var view_pt: Vector2 = dungeon._walk_view.get_mouse_position()
     var world_pt: Vector2 = dungeon._walk_pos_to_world(view_pt)
-    check("точка курсора через повёрнутый canvas конечна", world_pt.is_finite())
-    # вернуть камеру в нормаль
-    dungeon._cam_yaw_to = 0.0
-    dungeon._aim_override = Vector2.INF
-    for i in range(120):
-        await get_tree().physics_frame
-    check("камера возвращается к виду по умолчанию (угол 0)",
-        absf(dungeon._cam_yaw) < 0.02 and dungeon._world.rotation == 0.0)
+    check("точка курсора через фиксированный canvas конечна", world_pt.is_finite())
+    check("события мыши не меняют существующий zoom", dungeon._camera.zoom == zoom_before)
 
     # ================== 9. анимации по типу атаки =======================
     check("анимация удара (замах меча)", CharDoll.ATTACK_ACTIVE_AT > 0.0)

@@ -41,10 +41,11 @@ func _ready() -> void:
     # HD-детальность: в кладке фасада есть МИНИМУМ 4 уровня яркости
     # (шов/блик/тело/тень) — вертикальный срез фасада стены (2,0), зона 2x
     var shades := {}
-    for y in range(8, 48):
-        var p := wimg.get_pixel(2 * 32 + 6, y)
-        if p.a > 0.9:
-            shades[int((p.r8 + p.g8 + p.b8) / 24)] = true
+    for y in range(16, 80):
+        for x in range(2 * 32, 3 * 32):
+            var p := wimg.get_pixel(x, y)
+            if p.a > 0.9:
+                shades[int((p.r8 + p.g8 + p.b8) / 24)] = true
     check("HD-кладка: фасад многотоновый (>= 4 уровней яркости)",
         shades.size() >= 4)
     var sizes := {
@@ -84,6 +85,7 @@ func _ready() -> void:
     await get_tree().process_frame
 
     var ground: TileMapLayer = dungeon._ground
+    var wall_layer: TileMapLayer = dungeon._wall_body
     check("данж построился", ground != null)
     # посадка «основание на ромбе» не изменилась (h*s шага 37 сохранён)
     check("посадка объектов прежняя: оффсеты h*s шага 37",
@@ -134,17 +136,8 @@ func _ready() -> void:
             if DungeonBestiary.SOLID.contains(
                     String(dungeon._grid[y][x])):
                 continue
-            var walls := {}
-            for off: Vector2i in dungeon.GHOST_OFFSETS:
-                var w := Vector2i(x, y) + off
-                if w.x < DungeonBestiary.MAP_W \
-                        and w.y < DungeonBestiary.MAP_H:
-                    # РАБОТА НАД ОШИБКАМИ (п.3/5): лестницы «<>» — ТВЁРДЫЕ,
-                    # но НЕ стены-блоки (призраком не гаснут) — не считаем
-                    var wch := String(dungeon._grid[w.y][w.x])
-                    if DungeonBestiary.SOLID.contains(wch) \
-                            and wch != "<" and wch != ">":
-                        walls[w] = true
+            var pos: Vector2 = dungeon.iso_pos(Vector2(x, y))
+            var walls: Dictionary = dungeon._occluding_walls(pos, 64.0, 22.0)
             if not walls.is_empty():
                 spot = Vector2i(x, y)
                 expected = walls
@@ -153,14 +146,14 @@ func _ready() -> void:
             break
     check("найдена позиция героя за стенами-перекрытиями", spot.x >= 0)
     if spot.x >= 0:
-        player.position = dungeon.iso_pos(Vector2(spot)) + Vector2(0, 2)
+        player.position = dungeon.iso_pos(Vector2(spot))
         player.velocity = Vector2.ZERO
         dungeon._update_wall_ghosts(true)
         var ghosted := 0
         for w: Vector2i in expected:
             if dungeon._ghost_cells.has(w):
-                var alt: int = ground.get_cell_alternative_tile(w)
-                var coords_now: Vector2i = ground.get_cell_atlas_coords(w)
+                var alt: int = wall_layer.get_cell_alternative_tile(w)
+                var coords_now: Vector2i = wall_layer.get_cell_atlas_coords(w)
                 var coords0: Vector2i = dungeon._wall_cells.get(w,
                         Vector2i(-1, -1))
                 # ШАГ 44: верхняя ступень — CUTAWAY (cut-копия координат,
@@ -172,23 +165,24 @@ func _ready() -> void:
         check("стены за героем гаснут (cutaway-срез или альфа-ступень)",
             ghosted == expected.size())
         check("призрачные стены — своя координата или её cut-копия",
-            ghost_coords_kept(dungeon, ground, expected))
+            ghost_coords_kept(dungeon, wall_layer, expected))
         # уходим далеко — стены возвращаются в непрозрачное состояние
+        var spot_pos: Vector2 = dungeon.iso_pos(Vector2(spot))
         for y2 in range(2, DungeonBestiary.MAP_H - 2):
             for x2 in range(2, DungeonBestiary.MAP_W - 2):
-                var clear := true
-                for off2: Vector2i in dungeon.GHOST_OFFSETS:
-                    var w2 := Vector2i(x2, y2) + off2
-                    if w2.x < DungeonBestiary.MAP_W \
-                            and w2.y < DungeonBestiary.MAP_H:
-                        # лестницы «<>» — твёрдые, но НЕ блоки-стены
-                        var wch2 := String(dungeon._grid[w2.y][w2.x])
-                        if DungeonBestiary.SOLID.contains(wch2) \
-                                and wch2 != "<" and wch2 != ">":
-                            clear = false
-                            break
-                if clear and not DungeonBestiary.SOLID.contains(
-                        String(dungeon._grid[y2][x2])):
+                if DungeonBestiary.SOLID.contains(String(dungeon._grid[y2][x2])):
+                    continue
+                var p: Vector2 = dungeon.iso_pos(Vector2(x2, y2))
+                if p.distance_to(spot_pos) < 200.0 \
+                        or not dungeon._occluding_walls(p, 64.0, 22.0).is_empty():
+                    continue
+                var foes_far := true
+                for foe in dungeon._foes:
+                    if (foe["node"] as Node2D).position.distance_to(p) \
+                            <= dungeon.GHOST_NEAR_R * 16.0:
+                        foes_far = false
+                        break
+                if foes_far:
                     far = Vector2i(x2, y2)
                     break
             if far.x >= 0:
@@ -196,7 +190,7 @@ func _ready() -> void:
         check("найдена дальняя открытая позиция без стен-перекрытий",
             far.x >= 0)
         if far.x >= 0:
-            player.position = dungeon.iso_pos(Vector2(far)) + Vector2(0, 2)
+            player.position = dungeon.iso_pos(Vector2(far))
             dungeon._update_wall_ghosts(true)
             var still := 0
             for w: Vector2i in expected:
@@ -209,9 +203,10 @@ func _ready() -> void:
     if spot.x >= 0 and dungeon._foes.size() > 0:
         var foe: Dictionary = dungeon._foes[0]
         var fnode: Node2D = foe["node"]
-        fnode.position = dungeon.iso_pos(Vector2(spot)) + Vector2(0, 2)
+        foe["aggro"] = true
+        fnode.position = dungeon.iso_pos(Vector2(spot))
         if far.x >= 0:
-            player.position = dungeon.iso_pos(Vector2(far)) + Vector2(0, 2)
+            player.position = dungeon.iso_pos(Vector2(far))
         dungeon._update_wall_ghosts(true)
         foe_ghost_ok = dungeon._ghost_cells.size() > 0
     check("враг за стеной ТОЖЕ гасит её (не только герой)", foe_ghost_ok)
@@ -248,17 +243,18 @@ func _ready() -> void:
                     or c.y >= DungeonBestiary.MAP_H - 1:
                 continue
             if not DungeonBestiary.SOLID.contains(
-                    String(dungeon._grid[c.y][c.x])):
+                    String(dungeon._grid[c.y][c.x])) \
+                    and dungeon._occluding_walls(dungeon.iso_pos(Vector2(c)),
+                        64.0, 22.0).has(dtile):
                 behind = c
                 break
         if spr0 != null and is_instance_valid(spr0) and behind.x >= 1:
-            player.position = dungeon.iso_pos(Vector2(behind)) \
-                    + Vector2(0, 2)
+            player.position = dungeon.iso_pos(Vector2(behind))
             player.velocity = Vector2.ZERO
             dungeon._update_wall_ghosts(true)
             var was := spr0.modulate.a < 0.9
             if far.x >= 0:
-                player.position = dungeon.iso_pos(Vector2(far)) + Vector2(0, 2)
+                player.position = dungeon.iso_pos(Vector2(far))
             dungeon._update_wall_ghosts(true)
             door_ok = was and spr0.modulate.a > 0.9
         else:
@@ -315,13 +311,13 @@ func _ready() -> void:
     print("ПРОВАЛОВ: %d" % failures)
     get_tree().quit(1 if failures > 0 else 0)
 
-func ghost_coords_kept(dungeon: Node2D, ground: TileMapLayer,
+func ghost_coords_kept(dungeon: Node2D, wall_layer: TileMapLayer,
         walls: Dictionary) -> bool:
     # ШАГ 44 (cutaway): гаснущая стена — ЛИБО исходная координата
     # (альфа-ступени), ЛИБО её cut-копия из второй половины атласа
     for w: Vector2i in walls:
         var coords: Vector2i = dungeon._wall_cells.get(w, Vector2i(-1, -1))
-        var now: Vector2i = ground.get_cell_atlas_coords(w)
+        var now: Vector2i = wall_layer.get_cell_atlas_coords(w)
         if now != coords \
                 and now != Vector2i(coords.x, coords.y + dungeon._wall_cut_off):
             return false

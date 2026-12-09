@@ -77,7 +77,9 @@ func _ready() -> void:
     check("tile_layout == DIAMOND_DOWN",
         ts.tile_layout == TileSet.TILE_LAYOUT_DIAMOND_DOWN)
     check("Y-sort уровня включён", dungeon._level_root.y_sort_enabled)
-    check("Y-sort пола включён", ground.y_sort_enabled)
+    check("Y-sort стен включён, пол остаётся нижним слоем", \
+        dungeon._wall_body.y_sort_enabled and not ground.y_sort_enabled \
+        and ground.z_index < dungeon._wall_body.z_index)
     check("Y-sort сущностей включён", dungeon._entities.y_sort_enabled)
 
     # ---- стены и полы берутся из разных источников
@@ -95,15 +97,17 @@ func _ready() -> void:
     check("на этаже есть стена и пол",
         wall_cell.x >= 0 and floor_cell.x >= 0)
     check("стена — из источника блоков (32x80, шаг 42)",
-        ground.get_cell_source_id(wall_cell) == dungeon._wall_source_id)
+        dungeon._wall_body.get_cell_source_id(wall_cell) == dungeon._wall_source_id \
+        and ground.get_cell_source_id(wall_cell) == -1)
     check("пол — из источника ромбов (32x16)",
         ground.get_cell_source_id(floor_cell) == dungeon._tile_source_id)
     var atlas: TileSetAtlasSource = ts.get_source(
         dungeon._wall_source_id) as TileSetAtlasSource
-    var wcoords: Vector2i = ground.get_cell_atlas_coords(wall_cell)
+    var wcoords: Vector2i = dungeon._wall_body.get_cell_atlas_coords(wall_cell)
     var wdata := atlas.get_tile_data(wcoords, 0)
-    check("стена: texture_origin (0,16) — ромб клетки внизу региона 2x",
-        wdata.texture_origin == dungeon.ISO_WALL_ORIGIN)
+    check("стена: texture_origin (0,32), сортировка по нижней кромке +4 px",
+        wdata.texture_origin == dungeon.ISO_WALL_ORIGIN \
+        and wdata.y_sort_origin == dungeon.ISO_WALL_SORT_ORIGIN)
     var poly := wdata.get_collision_polygon_points(0, 0)
     check("стена: коллизия — ромб из 4 точек", poly.size() == 4)
     var poly_ok := false
@@ -143,10 +147,9 @@ func _ready() -> void:
     check("центр ромба пола — проходим",
         not dungeon._tile_is_solid(ground.map_to_local(floor_cell)
             * dungeon.ISO_TEX_SCALE))
-    check("точка ног (центр+2px) — внутри своей клетки",
-        not dungeon._tile_is_solid(
-            ground.map_to_local(floor_cell) * dungeon.ISO_TEX_SCALE
-            + Vector2(0, 2)))
+    var hero_shape := dungeon.player.get_child(0) as CollisionShape2D
+    check("коллайдер героя совпадает с точкой ног", \
+        hero_shape.position == Vector2.ZERO)
     check("точка далеко за картой — твёрдая",
         dungeon._tile_is_solid(Vector2(-9999, -9999)))
 
@@ -257,7 +260,7 @@ func _ready() -> void:
     check("найдена открытая зона 5x5 для проверки движения",
         open_cell.x >= 0)
     player.position = ground.map_to_local(open_cell) \
-        * dungeon.ISO_TEX_SCALE + Vector2(0, 2)
+        * dungeon.ISO_TEX_SCALE
     player.velocity = Vector2.ZERO
     if dungeon._camera != null:
         dungeon._camera.reset_smoothing()
@@ -280,7 +283,7 @@ func _ready() -> void:
         and absf(player.position.x - start_pos.x) < 10.0)
     await get_tree().create_timer(0.2).timeout
     player.position = ground.map_to_local(open_cell) \
-        * dungeon.ISO_TEX_SCALE + Vector2(0, 2)
+        * dungeon.ISO_TEX_SCALE
     player.velocity = Vector2.ZERO
     dungeon._aim_override = player.position + Vector2(0, -90)
     await get_tree().physics_frame

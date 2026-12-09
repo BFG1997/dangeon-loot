@@ -1,6 +1,6 @@
 ## Шаг 43 — ФИНАЛЬНЫЕ контрольные кадры и проверка производительности:
 ##   1) герой ИДЁТ вдоль стены при 0° и при 180° (серия — лестница следует);
-##   2) плавное вращение камеры 0..360 (серия кадров — без мерцания);
+##   2) стабильность кадра при событиях бывшего вращения камеры;
 ##   3) этажи 2/3/4 (другие темы) и другой сид — визуал без артефактов;
 ##   4) замер FPS в движении (рендер-прогон).
 ## Запуск: DISPLAY=:99 godot --path . --rendering-driver opengl3
@@ -33,12 +33,10 @@ func load_dungeon(floor_num: int, hero := "warrior", sd := 771) -> Node2D:
     await get_tree().create_timer(1.2).timeout
     return dungeon
 
-func set_cam(dungeon, angle: float) -> void:
-    dungeon._cam_yaw = angle
-    dungeon._cam_yaw_to = angle
-    dungeon._world.rotation = angle
-    dungeon._world.position = dungeon._cam_anchor \
-        - dungeon._cam_anchor.rotated(angle)
+func set_cam(dungeon, _angle: float) -> void:
+    dungeon._world.position = Vector2.ZERO
+    dungeon._world.rotation = 0.0
+    dungeon._camera.rotation = 0.0
 
 func walk_along(dungeon, from: Vector2, to: Vector2, steps: int) -> void:
     for i in range(steps):
@@ -73,12 +71,10 @@ func _ready() -> void:
         await snap(OUT + "step43_move180_%d.png" % n)
     set_cam(dungeon, 0.0)
 
-    # ===== 2. плавное вращение камеры (0 -> 360) =====================
-    for i in range(8):
-        var a := TAU * float(i) / 8.0
-        set_cam(dungeon, a)
-        await get_tree().create_timer(0.25).timeout
-        await snap(OUT + "step43_rot_%d.png" % (i + 1))
+    # ===== 2. попытка вращения не меняет фиксированный ракурс =========
+    set_cam(dungeon, TAU)
+    await get_tree().create_timer(0.25).timeout
+    await snap(OUT + "step43_fixed.png")
     set_cam(dungeon, 0.0)
 
     # ===== 3. производительность: 6 секунд реального времени ==========
@@ -89,11 +85,7 @@ func _ready() -> void:
         dungeon.player.position = base + Vector2(
             sin(float(i) * 0.3) * 40.0, cos(float(i) * 0.2) * 30.0)
         dungeon._cam_anchor = dungeon.player.position
-        dungeon._cam_yaw = sin(float(i) * 0.05) * PI
-        dungeon._cam_yaw_to = dungeon._cam_yaw
-        dungeon._world.rotation = dungeon._cam_yaw
-        dungeon._world.position = dungeon._cam_anchor \
-            - dungeon._cam_anchor.rotated(dungeon._cam_yaw)
+        dungeon._camera.position = dungeon._cam_anchor
         await get_tree().physics_frame
     var dt := (Time.get_ticks_msec() - t0) / 1000.0
     var fps: float = float(Engine.get_frames_drawn() - frames0) / dt

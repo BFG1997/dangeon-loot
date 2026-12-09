@@ -2,7 +2,7 @@
 ##   1) общий кадр боя (новые высокие стены, просторный зал);
 ##   2) отбрасывание: враг летит от удара (серия кадров);
 ##   3) стена у doors: запертая дверь на высоком фасаде;
-##   4) обзор при повороте камеры (3 угла орбиты);
+##   4) обзор при фиксированной изометрической камере;
 ##   5) лестницы/коридоры на увеличенной карте;
 ##   6) зал босса (этаж 4).
 ## Запуск: DISPLAY=:99 godot --path . --rendering-driver opengl3
@@ -128,21 +128,10 @@ func _ready() -> void:
             not dungeon._tile_is_solid(p1))
         dungeon._aim_override = Vector2.INF
 
-    # ============ 3. камера: три угла орбиты — обзор ====================
-    var angles := [0.0, 2.1, 4.2]
-    for i in range(angles.size()):
-        dungeon._cam_yaw = angles[i]
-        dungeon._cam_yaw_to = angles[i]
-        dungeon._world.rotation = angles[i]
-        dungeon._world.position = dungeon._cam_anchor \
-            - dungeon._cam_anchor.rotated(angles[i])
-        dungeon._cam_anchor = dungeon.player.position
-        await get_tree().create_timer(0.5).timeout
-        await snap(OUT + "step42_4_orbit_%d.png" % (i + 1))
-    dungeon._cam_yaw = 0.0
-    dungeon._cam_yaw_to = 0.0
-    dungeon._world.rotation = 0.0
-    dungeon._world.position = Vector2.ZERO
+    # ============ 3. фиксированный изометрический ракурс ================
+    dungeon._cam_anchor = dungeon.player.position
+    await get_tree().create_timer(0.5).timeout
+    await snap(OUT + "step42_4_fixed.png")
 
     dungeon.queue_free()
     await get_tree().process_frame

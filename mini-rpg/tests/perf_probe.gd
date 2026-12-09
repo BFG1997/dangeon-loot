@@ -17,11 +17,7 @@ func _ready() -> void:
         dungeon.player.position = base + Vector2(
             sin(float(i) * 0.3) * 40.0, cos(float(i) * 0.2) * 30.0)
         dungeon._cam_anchor = dungeon.player.position
-        dungeon._cam_yaw = sin(float(i) * 0.05) * PI
-        dungeon._cam_yaw_to = dungeon._cam_yaw
-        dungeon._world.rotation = dungeon._cam_yaw
-        dungeon._world.position = dungeon._cam_anchor \
-            - dungeon._cam_anchor.rotated(dungeon._cam_yaw)
+        dungeon._camera.position = dungeon._cam_anchor
         await get_tree().physics_frame
     var dt := (Time.get_ticks_msec() - t0) / 1000.0
     var fps: float = float(Engine.get_frames_drawn() - frames0) / dt

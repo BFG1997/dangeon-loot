@@ -192,15 +192,11 @@ func _ready() -> void:
         await frames(2)
         var beam_ok := true
         var beam_angles := 0
-        for yaw in [0.0, PI * 0.25, PI * 0.5, PI * 0.75, PI]:
-                m._cam_yaw_to = yaw
-                for i in range(240):
-                        await get_tree().physics_frame
-                        if absf(angle_difference(m._cam_yaw, yaw)) < 0.02:
-                                break
-                # прицел в «странном» направлении: 33° — не 4/8 секторов
+        for aim_angle in [0.576, 1.25, 2.1, 3.4, 4.7]:
+                await frames(2)
+                # Несколько направлений курсора при одном фиксированном ракурсе.
                 var aim: Vector2 = m.player.position \
-                        + Vector2(cos(0.576), sin(0.576)).normalized() * 120.0
+                        + Vector2(cos(aim_angle), sin(aim_angle)).normalized() * 120.0
                 aim = free_spot(m, aim, 30.0)
                 m._aim_override = aim
                 m._f_cd = 0.0
@@ -226,8 +222,8 @@ func _ready() -> void:
                 beam_angles += 1
                 await frames(6)
         m._aim_override = Vector2.INF
-        check("4. луч мага идёт точно на курсор при 5 углах камеры (лучей "
-                + "проверено: %d)" % beam_angles, beam_ok and beam_angles >= 5)
+        check("4. луч мага идёт на курсор в 5 направлениях при фиксированной камере "
+                + "(лучей проверено: %d)" % beam_angles, beam_ok and beam_angles >= 5)
         # 5: хитбокс = визуальная линия: враг НА линии получает урон
         var foe_on: Dictionary = m._foes[0] if not m._foes.is_empty() else {}
         if foe_on.is_empty():
@@ -574,20 +570,29 @@ func _ready() -> void:
                 HeroNav.reset_all(d2)
                 d2.player.position = sides9[0]
                 var cross2: Vector2 = (sides9[1] - sides9[0]).normalized()
-                d2._cam_yaw = -cross2.angle()
-                d2._cam_yaw_to = d2._cam_yaw
                 await frames(2)
-                Input.action_press("move_right")
+                var move_actions: Array[String] = []
+                if cross2.x > 0.2:
+                        move_actions.append("move_right")
+                elif cross2.x < -0.2:
+                        move_actions.append("move_left")
+                if cross2.y > 0.2:
+                        move_actions.append("move_down")
+                elif cross2.y < -0.2:
+                        move_actions.append("move_up")
+                for action in move_actions:
+                        Input.action_press(action)
                 for i in range(300):
                         await get_tree().physics_frame
                         if d2.player.position.distance_to(sides9[1]) < 16.0:
                                 wasd_passed = true
                                 break
-                Input.action_release("move_right")
+                for action in move_actions:
+                        Input.action_release(action)
                 HeroNav.reset_all(d2)
                 d2.player.velocity = Vector2.ZERO
         check("9д. click-to-move проходит через центр открытой двери", click_passed)
-        check("9е. WASD проходит через открытую дверь после поворота камеры", wasd_passed)
+        check("9е. WASD проходит через открытую дверь при фиксированной камере", wasd_passed)
         # 13: закрытые наградные помещения (сундуки в запертых комнатах)
         var lvl: Dictionary = d2._level_info
         var locked_rects: Array = lvl.get("locked_rooms", [])

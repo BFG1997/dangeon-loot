@@ -25,8 +25,8 @@
 ## ШАГ 46 — гибрид: WASD и мышь работают ОДНОВРЕМЕННО, без переключения
 ## режимов; приоритет у последнего осмысленного действия игрока:
 ##   - нажатие WASD/джойстика немедленно снимает маршрут мыши и погоню;
-##   - пока WASD удерживается — рулит WASD (направления ОТНОСИТЕЛЬНО
-##     КАМЕРЫ: W всегда «вверх по экрану», пересчёт каждый кадр);
+##   - пока WASD удерживается — рулит WASD (направления в стабильных
+##     координатах фиксированного ракурса: W всегда «вверх по экрану»);
 ##   - явный клик ЛКМ отбирает управление у WASD до следующего изменения
 ##     ручного ввода (новое нажатие или заметный поворот направления);
 ##   - отпускание WASD при удерживаемой ЛКМ на полу возобновляет
@@ -49,7 +49,7 @@ const CHASE_TICK := 0.35     # пересчёт пути до движущего
 const CHASE_SLIP := 20.0     # враг ушёл от цели пути сильнее — пересчитать, px
 const USE_R := 24.0          # дистанция взаимодействия (как у клавиши E), px
 const HERO_R := 5.0          # радиус корпуса героя (коллайдер), px
-const HERO_BODY_OFF := Vector2(0, 3)  # центр CircleShape2D относительно ног
+const HERO_BODY_OFF := Vector2.ZERO  # коллайдер и origin совпадают с точкой ног
 const STUCK_TICK := 0.5      # проверка «не застряли ли», сек
 const STUCK_MIN_MOVE := 1.2  # меньше такого пути за тик при живой команде — пересчёт
 const STUCK_CANCEL_TICKS := 4  # столько тиков без движения в «move» — отмена
@@ -65,7 +65,7 @@ const JOY_DEAD := 0.15        # шаг 46: порог отклонения та�
 # -------------------------------------------------- A* героя (двухуровневый)
 
 static func hero_clear(host, pos: Vector2) -> bool:
-        return FoeNav.clear_at(host, pos + HERO_BODY_OFF, HERO_R + 1.5)
+        return FoeNav.clear_at(host, pos + HERO_BODY_OFF, HERO_R + 0.5)
 
 ## Свой A* для ГЕРОЯ: та же сетка, что у врагов, но с ВЕСОМ клеток —
 ## «тесные» (корпус r5 у центра клетки не помещается: стены-соседи
@@ -400,9 +400,8 @@ static func _wasd_release(host) -> void:
                 return
         cmd_ground(host, m, false)
 
-## Направление бега в МИРЕ: экранные оси против поворота камеры —
-## W всегда «вверх по экрану»; при орбите курс меняется предсказуемо,
-## пересчёт каждый кадр (зависимости от FPS/разрешения нет).
+## Направление бега в МИРЕ: стабильные оси фиксированного ракурса —
+## W всегда «вверх по экрану», без зависимости от FPS/разрешения.
 static func _wasd_dir(host, wv: Vector2) -> Vector2:
         return host._screen_dir_to_world(wv.limit_length(1.0))
 
@@ -467,16 +466,12 @@ static func _wp_deadline(host, delta: float) -> void:
                 host._cmd_wp_last = Vector2.INF if path.is_empty() else path[0]
 
 ## Удержание ЛКМ: курсор ведёт героя. Обновление цели — только при
-## смещении курсора от последней цели больше HOLD_DIST и не чаще
-## HOLD_TICK; при вращении камеры (средняя кнопка) цель не дёргается.
+## смещении курсора от последней цели больше HOLD_DIST и не чаще HOLD_TICK.
 static func _hold_follow(host, delta: float) -> void:
         host._cmd_hold_t = float(host._cmd_hold_t) - delta
         if host._cmd_hold_t > 0.0:
                 return
         host._cmd_hold_t = HOLD_TICK
-        var cam_drag: Variant = host.get("_cam_drag")
-        if cam_drag is bool and bool(cam_drag):
-                return   # камеру крутят — точка назначения не меняется
         var m: Vector2 = host._mouse_world()
         if not m.is_finite():
                 return

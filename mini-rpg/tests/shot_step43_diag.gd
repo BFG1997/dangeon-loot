@@ -41,12 +41,10 @@ func load_dungeon(floor_num: int = 1, hero := "warrior", sd := 771) -> Node2D:
     await get_tree().create_timer(1.2).timeout
     return dungeon
 
-func set_cam(dungeon, angle: float) -> void:
-    dungeon._cam_yaw = angle
-    dungeon._cam_yaw_to = angle
-    dungeon._world.rotation = angle
-    dungeon._world.position = dungeon._cam_anchor \
-        - dungeon._cam_anchor.rotated(angle)
+func set_cam(dungeon, _angle: float) -> void:
+    dungeon._world.position = Vector2.ZERO
+    dungeon._world.rotation = 0.0
+    dungeon._camera.rotation = 0.0
 
 ## Горизонтальная стена с полом и с севера и с юга — герой к северу:
 ## стена «в рост» стоит перед героем со стороны камеры по умолчанию.

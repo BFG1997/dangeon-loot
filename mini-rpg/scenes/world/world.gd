@@ -1082,8 +1082,8 @@ func _aim_vector() -> Vector2:
 func _weapon_muzzle(dir: Vector2) -> Vector2:
     return player.position + Vector2(0.0, -13.0) + dir * 5.0
 
-## ШАГ 46: seam для WASD-гибрида HeroNav: в хабе камера не вращается,
-## экранные оси совпадают с мировыми (в данже — поворот против _cam_yaw).
+## ШАГ 46: seam для WASD-гибрида HeroNav: камера не вращается,
+## экранные оси совпадают с мировыми и в хабе, и в подземелье.
 func _screen_dir_to_world(v: Vector2) -> Vector2:
     return v
 

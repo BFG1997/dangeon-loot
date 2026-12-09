@@ -1,7 +1,7 @@
 ## Шаг 41 — контрольные скриншоты и проверки в РЕНДЕРЕННОМ прогоне:
 ##   1) герой/враги без тёмных кругов над головами; 2) герой за стеной
 ##   скрыт блоком стены (Y-sort); 3) удар по курсору мыши (warp мыши);
-##   4) вращение камеры зажатым колесиком; 5) оружие в руке (меч/посох);
+##   4) неизменность камеры при зажатом колесике; 5) оружие в руке (меч/посох);
 ##   6) лестницы и широкие коридоры; 7) босс на полу зала.
 ## Запуск: DISPLAY=:99 godot --path . --rendering-driver opengl3
 ##         res://tests/shot_step41.tscn
@@ -100,7 +100,7 @@ func _ready() -> void:
         check("удар по настоящему курсору мыши попал", int(foe2["hp"]) < hp_before)
         await snap(OUT + "step41_3_mouse_aim_strike.png")
 
-    # ============ 4. вращение камеры зажатым колесиком ==================
+    # ============ 4. фиксированная камера при зажатом колесике ==========
     var ev_down := InputEventMouseButton.new()
     ev_down.button_index = MOUSE_BUTTON_MIDDLE
     ev_down.pressed = true
@@ -117,9 +117,9 @@ func _ready() -> void:
     ev_up.pressed = false
     dungeon._input(ev_up)
     await get_tree().create_timer(1.2).timeout
-    check("камера реально повернулась (угол ~0.3+ рад)", absf(dungeon._cam_yaw) > 0.3)
-    await snap(OUT + "step41_4_camera_orbit.png")
-    dungeon._cam_yaw_to = 0.0
+    check("камера и мир остались в фиксированном ракурсе",
+        dungeon._camera.rotation == 0.0 and dungeon._world.rotation == 0.0)
+    await snap(OUT + "step41_4_camera_fixed.png")
     await get_tree().create_timer(1.4).timeout
 
     # ============ 5. оружие в руке: меч и посох =========================

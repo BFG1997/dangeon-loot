@@ -1,10 +1,8 @@
 ## Шаг 43 — ПРИЁМОЧНЫЙ тест визуального этапа «чистый кадр»:
 ##   1) лестница прозрачности: стены за героем гаснут СТУПЕНЯМИ (0.72/0.5/0.36),
 ##      коллизия у всех ступеней одна и та же;
-##   2) набор перекрывающих стен ИНВАРИАНТЕН к углу камеры (замер на 0/90/180/270
-##      и промежуточных углах — герой «за стеной» гасит её при любом повороте);
-##   3) при повёрнутой камере (|yaw|>60°) гаснет и сектор «между камерой и
-##      героем» — набор обновляется при повороте;
+##   2) набор перекрывающих стен стабилен при повторном пересчёте;
+##   3) фиксированная камера и мир не меняют ориентацию;
 ##   4) гистерезис/анти-мерцание: герой дрожит на границе проверки — ступени
 ##      не скачут (переключений мало);
 ##   5) ореол героя: включается при перекрытии, гаснет без него;
@@ -74,7 +72,7 @@ func _ready() -> void:
     add_child(dungeon)
     await get_tree().process_frame
     await get_tree().process_frame
-    var ground: TileMapLayer = dungeon._ground
+    var walls_layer: TileMapLayer = dungeon._wall_body
     var player: CharacterBody2D = dungeon.player
 
     # позиция героя за стеной + список стен-перекрытий
@@ -84,13 +82,8 @@ func _ready() -> void:
         for x in range(2, DungeonBestiary.MAP_W - 6):
             if DungeonBestiary.SOLID.contains(String(dungeon._grid[y][x])):
                 continue
-            var walls := {}
-            for off: Vector2i in dungeon.GHOST_OFFSETS:
-                var w := Vector2i(x, y) + off
-                if w.x < DungeonBestiary.MAP_W and w.y < DungeonBestiary.MAP_H \
-                        and DungeonBestiary.SOLID.contains(
-                            String(dungeon._grid[w.y][w.x])):
-                    walls[w] = true
+            var pos: Vector2 = dungeon.iso_pos(Vector2(x, y))
+            var walls: Dictionary = dungeon._occluding_walls(pos, 64.0, 22.0)
             if not walls.is_empty():
                 spot = Vector2i(x, y)
                 expected = walls
@@ -100,7 +93,7 @@ func _ready() -> void:
     check("позиция героя за стенами найдена", spot.x >= 0)
 
     # ---- ЛЕСТНИЦА: ступени идут 0 -> 3 по времени (плавное затухание)
-    player.position = dungeon.iso_pos(Vector2(spot)) + Vector2(0, 2)
+    player.position = dungeon.iso_pos(Vector2(spot))
     player.velocity = Vector2.ZERO
     var rung_seq: Array = []
     for i in range(4):
@@ -124,58 +117,32 @@ func _ready() -> void:
     var at_top := 0
     for w: Vector2i in expected:
         var base: Vector2i = dungeon._wall_cells.get(w, Vector2i(-1, -1))
-        var shown := ground.get_cell_atlas_coords(w)
+        var shown := walls_layer.get_cell_atlas_coords(w)
         var is_cut: bool = dungeon._wall_cut_off > 0 \
                 and shown == Vector2i(base.x, base.y + dungeon._wall_cut_off)
-        var is_alpha_top: bool = ground.get_cell_alternative_tile(w) \
+        var is_alpha_top: bool = walls_layer.get_cell_alternative_tile(w) \
                 == dungeon.GHOST_RUNG_ALPHA.size() - 1
         if is_cut or is_alpha_top:
             at_top += 1
-    check("все стены за героем дошли до верхней ступени (cutaway)", at_top > 0)
+    check("все стены за героем дошли до верхней ступени (cutaway)", \
+        at_top == expected.size())
     check("герой отмечен перекрытым (cutaway активен)",
         dungeon._hero_occluded)
 
-    # ---- ИНВАРИАНТНОСТЬ К УГЛУ КАМЕРЫ: набор гасимых стен одинаков
+    # ---- ФИКСИРОВАННЫЙ РАКУРС: повторный пересчёт не меняет набор стен.
     var sets_ok := true
-    for a_deg in [0.0, 47.0, 90.0, 133.0, 180.0, 225.0, 270.0, 312.0]:
-        dungeon._cam_yaw = deg_to_rad(a_deg)
+    for i in range(8):
         dungeon._update_wall_ghosts(true)
         for w: Vector2i in expected:
             if not dungeon._ghost_cells.has(w):
                 sets_ok = false
-        # граница сектора: угол 180° добавляет сектор — просто не FAIL
-    check("набор стен-призраков одинаков при 0/90/180/270/промежут.",
-        sets_ok)
-
-    # ---- сектор «между камерой и героем» при повороте: ищем позицию, где
-    # к северу от героя есть стена (гасится только при повёрнутой камере)
-    var spot2 := Vector2i(-1, -1)
-    for y in range(3, DungeonBestiary.MAP_H - 6):
-        for x in range(3, DungeonBestiary.MAP_W - 6):
-            if not DungeonBestiary.SOLID.contains(String(dungeon._grid[y][x])) \
-                    and DungeonBestiary.SOLID.contains(
-                        String(dungeon._grid[y - 1][x])):
-                spot2 = Vector2i(x, y)
-                break
-        if spot2.x >= 0:
-            break
-    var sector_ok := false
-    if spot2.x >= 0:
-        player.position = dungeon.iso_pos(Vector2(spot2)) + Vector2(0, 2)
-        player.velocity = Vector2.ZERO
-        dungeon._cam_yaw = 0.0
-        dungeon._update_wall_ghosts(true)
-        var base_set: int = dungeon._ghost_cells.size()
-        dungeon._cam_yaw = PI
-        dungeon._update_wall_ghosts(true)
-        var rotated_set: int = dungeon._ghost_cells.size()
-        sector_ok = rotated_set > base_set
-    check("сектор обзора при 180° добавляет гасимые стены", sector_ok)
-    dungeon._cam_yaw = 0.0
+        sets_ok = sets_ok and dungeon._world.rotation == 0.0 \
+            and dungeon._camera.rotation == 0.0
+    check("набор стен-призраков стабилен при фиксированном ракурсе", sets_ok)
 
     # ---- АНТИ-МЕРЦАНИЕ: герой дрожит по границе клетки
     var flicker := 0
-    var base_pos: Vector2 = dungeon.iso_pos(Vector2(spot)) + Vector2(0, 2)
+    var base_pos: Vector2 = dungeon.iso_pos(Vector2(spot))
     for i in range(40):
         player.position = base_pos + (Vector2(3, 0) if i % 2 == 0
             else Vector2(-3, 0))
@@ -225,7 +192,7 @@ func _ready() -> void:
         player.velocity = Vector2.ZERO
         dungeon._set_wall_ghost(wall_probe, true)
         print("   [dbg] probe=", wall_probe, " alt=", \
-            ground.get_cell_alternative_tile(wall_probe), " start_y=", \
+            walls_layer.get_cell_alternative_tile(wall_probe), " start_y=", \
             player.position.y, " stop_y>=", floor_stop)
         await get_tree().physics_frame
         for i in range(30):
@@ -233,7 +200,7 @@ func _ready() -> void:
             player.move_and_slide()
             await get_tree().physics_frame
         print("   [dbg] end_y=", player.position.y, " alt_now=", \
-            ground.get_cell_alternative_tile(wall_probe))
+            walls_layer.get_cell_alternative_tile(wall_probe))
         check("призрачная стена (верхняя ступень) БЛОКИРУЕТ героя",
             player.position.y >= floor_stop - 0.6)
         dungeon._set_wall_ghost(wall_probe, false)
@@ -255,7 +222,6 @@ func _ready() -> void:
             continue
         player.position = dungeon.iso_pos(Vector2(hcell2)) + Vector2(0, 2)
         player.velocity = Vector2.ZERO
-        dungeon._cam_yaw = 0.0
         dungeon._update_wall_ghosts(true)
         var ps2: Node2D = rec2["spr"]
         if ps2 != null and is_instance_valid(ps2) and ps2.modulate.a < 0.99:

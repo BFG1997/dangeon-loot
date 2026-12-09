@@ -118,9 +118,8 @@ func _ready() -> void:
     _yaw = 0.0
     _yaw_to = 0.0
 
-## Создать спрайт-окно в слот диорамы (ноги модели — на нижней кромке
-## региона минус поле тени; позиция компенсирует текущий масштаб куклы,
-## чтобы ноги не «уплывали» у крупнючи боссов).
+## Создать спрайт-окно в слот диорамы. Проецируемая точка Y=0 модели
+## совпадает с Node2D-родителем независимо от масштаба куклы.
 func _setup_sprite() -> void:
     if _slot < 0 or _stage == null or not is_instance_valid(_stage):
         return
@@ -135,12 +134,9 @@ func _setup_sprite() -> void:
     # базовый масштаб: кадр листа -> размер модели в текстуре
     var s: float = _visual_frame_h / (MODEL_H * DollStage.PX_PER_UNIT)
     spr.scale = Vector2(s, s)
-    # ноги модели стоят на якоре слота: их текстурная координата известна,
-    # поэтому центр спрайта подбираем так, чтобы СТОПЫ попали на node+3
-    # (как у прежних спрайтов), с компенсацией масштаба куклы
     var feet_tex: float = _stage.slot_feet_y(_slot)
     var feet_local: float = (feet_tex - rect.position.y - rect.size.y * 0.5) * s
-    spr.position = Vector2(0.0, (3.0 - feet_local) / maxf(scale.y, 0.01))
+    spr.position = Vector2(0.0, -feet_local / maxf(scale.y, 0.01))
     add_child(spr)
 
 func _exit_tree() -> void:
@@ -456,7 +452,7 @@ func _pose_humanoid() -> void:
     match _anim:
         "idle":
             var s := sin(t * 2.1)
-            root.position.y = absf(sin(t * 1.05)) * 0.015
+            root.position.y = 0.0
             if arm_l != null:
                 # шаг 48: двуручное оружие — левая рука «держит рукоять»:
                 # амплитуды гасим, локоть чуть внутрь к оружию
@@ -732,8 +728,8 @@ func _build_model(sheet: String, frame_w: float, frame_h: float) -> void:
         _attach_garment(_parts["torso"], _garment_kind,
                 _garment_main, _garment_trim)
 
-## Пропорции (в юнитах, рост модели ~MODEL_H):
-##   hips 0.42 | торс 0.55 | голова 0.33 в диаметре
+## Опора humanoid: ступни заканчиваются на Y=0, бёдра — на Y=0.60.
+## Рост верхней части зависит от головного убора и снаряжения.
 func _build_humanoid(p: Dictionary) -> void:
     var skin: Color = p.get("skin", Color(0.78, 0.62, 0.52))
     var cloth: Color = p.get("cloth", Color(0.45, 0.45, 0.5))
@@ -743,7 +739,7 @@ func _build_humanoid(p: Dictionary) -> void:
     var root := _model
     var hips := Node3D.new()
     hips.name = "Hips"
-    hips.position = Vector3(0.0, 0.55, 0.0)
+    hips.position = Vector3(0.0, 0.60, 0.0)
     root.add_child(hips)
     _parts["hips"] = hips
 
@@ -1483,7 +1479,7 @@ func _build_beast(p: Dictionary) -> void:
     for side in [-1.0, 1.0]:
         for i in range(3):
             var leg := Node3D.new()
-            leg.position = Vector3(side * 0.28, 0.18,
+            leg.position = Vector3(side * 0.28, 0.23,
                     -0.22 + 0.2 * i)
             root.add_child(leg)
             var seg := _prim_capsule(0.03, 0.2, _mat(
@@ -1505,7 +1501,7 @@ func _build_serpent(p: Dictionary) -> void:
         var r := 0.11 - 0.01 * float(i)
         var s := _prim_sphere(r, _mat(skin if i % 2 == 0
                 else dark(skin, 0.8)))
-        s.position = Vector3(0.0, 0.1 + 0.015 * sin(float(i)) * 0.5,
+        s.position = Vector3(0.0, maxf(r, 0.1 + 0.015 * sin(float(i)) * 0.5),
                 -0.14 * float(i))
         root.add_child(s)
         segs.append(s)

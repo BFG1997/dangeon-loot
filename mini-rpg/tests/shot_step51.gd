@@ -1,7 +1,7 @@
 ## ШАГ 51 — съёмка ИЗО-дверей и лестниц в реальной игре (opengl3).
 ## Двери обеих ориентаций (ew/ns), запертая/обычная, открытие (кроссфейд
 ## в «открытую» текстуру), лестница вверх (изо-плиты) и вниз (дыра),
-## поворот камеры (дверь остаётся в плоскости фасада при любом yaw).
+## фиксированный ракурс (дверь остаётся в плоскости фасада).
 ## Запуск: godot --path . --rendering-driver opengl3 res://tests/shot_step51.tscn
 extends Node
 
@@ -98,19 +98,11 @@ func _ready() -> void:
         if down_pos.is_finite():
                 await focus(d, 3.2, down_pos, Vector2(0, 12))
                 await snap(SHOT_DIR + "/step51_stairs_down.png")
-        # 7. поворот камеры: дверь EW при yaw ±45° — остаётся в плоскости фасада
-        # (поворот — вращение канваса мира вокруг анкера, см. _update_camera_orbit)
+        # 7. дверь EW при фиксированном ракурсе остаётся в плоскости фасада
         if not ew_rec.is_empty():
                 await focus(d, 3.0, ew_rec["pos"], Vector2(8, 4))
-                for yaw_deg in [45.0, -45.0]:
-                        d._cam_yaw = deg_to_rad(yaw_deg)
-                        d._cam_yaw_to = d._cam_yaw
-                        d._world.rotation = d._cam_yaw
-                        d._world.position = d._cam_anchor \
-                                        - d._cam_anchor.rotated(d._cam_yaw)
-                        await frames(6)
-                        await snap(SHOT_DIR + "/step51_door_yaw%s.png" \
-                                        % ("45" if yaw_deg > 0 else "-45"))
+                await frames(6)
+                await snap(SHOT_DIR + "/step51_door_fixed.png")
 
         d.queue_free()
         get_tree().quit(0)

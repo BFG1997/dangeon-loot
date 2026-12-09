@@ -54,7 +54,7 @@ static func spawn_ally(host, rec: Dictionary) -> Dictionary:
     if spr == null:
         var legacy := AnimatedSprite2D.new()
         legacy.sprite_frames = host._make_frames(load(String(rec["sheet"])), fw, fh)
-        legacy.position = Vector2(0, -fh / 2.0 + 3.0)
+        legacy.position = Vector2(0, -fh / 2.0)
         legacy.scale = Vector2(1.18, 1.18) if fh <= 32 else Vector2(1.0, 1.0)
         legacy.play("idle_down")
         spr = legacy

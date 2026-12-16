@@ -1,0 +1,55 @@
+﻿Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+Godot_v4.7.2-stable_win64_console.exe : WARNING: Controls: Unsupported controls version: 2.0
+строка:1 знак:513
++ ... u_test")) { & $g --headless --path . ("res://tests/" + $t + ".tscn")  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (WARNING: Contro...ls version: 2.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/autoload/controls.gd:59)
+STEP21 TEST: ╤Б╤В╤А╨░╤И╨╜╤Л╨╣ ╨Ъ╤В╤Г╨╗╤Е╤Г + ╨б╨г╨Ь╨Ъ╨Р ╨▓ ╨║╨╜╨╛╨┐╨║╨░╤Е
+  [OK] Sfx: 23 ╤Н╤Д╤Д╨╡╨║╤В╨░, ╨╡╤Б╤В╤М roar/slam, ╨▒╨╛╨╡╨▓╤Л╨╡ crit/dash ╨╕ step (55)
+  [OK] ╤Д╨░╨╣╨╗ ╤А╤С╨▓╨░ ╤Б╤Г╤Й╨╡╤Б╤В╨▓╤Г╨╡╤В
+  [OK] ╤Д╨░╨╣╨╗ ╤Г╨┤╨░╤А╨░ ╤Й╤Г╨┐╨░╨╗╨╡╤Ж ╤Б╤Г╤Й╨╡╤Б╤В╨▓╤Г╨╡╤В
+  [OK] ╨Ъ╤В╤Г╨╗╤Е╤Г: hp 850, ╤Г╤А╨╛╨╜ 26, x4, ╨┤╨╛╤Б╤П╨│╨░╨╡╨╝╨╛╤Б╤В╤М 46
+  [OK] ╨Ъ╤В╤Г╨╗╤Е╤Г: xp 500, ╨╖╨╛╨╗╨╛╤В╨╛ 650
+  [OK] ╤И╤С╨┐╨╛╤В╤Л ╨а'╨╗╤М╨╡╤Е╨░ ╨╛╨┐╨╕╤Б╨░╨╜╤Л (4 ╤А╨╡╨┐╨╗╨╕╨║╨╕)
+  [OK] ╨Ъ╤В╤Г╨╗╤Е╤Г ╨╜╨░ 4-╨╝ ╤Н╤В╨░╨╢╨╡
+  [OK] ╨│╨╗╨░╨╖╨░-╤Г╨│╨╗╨╕ ╨╕ ╤В╨░╨╣╨╝╨╡╤А╤Л ╤В╨░╨║╤В╨╕╨║╨╕ ╨╜╨░ ╨╝╨╡╤Б╤В╨╡
+  [OK] HUD ╨┤╨░╨╜╨╢╨░: ╨╛╨┤╨╜╨░ ╨║╨╜╨╛╨┐╨║╨░ ╨Ш╨Э╨Т╨Х╨Э╨в╨Р╨а╨м
+  [OK] ╨Ш╨Э╨Т╨Х╨Э╨в╨Р╨а╨м ╨╛╤В╨║╤А╤Л╨▓╨░╨╡╤В ╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤М ╨▓ ╨┤╨░╨╜╨╢╨╡
+ERROR: Parameter "t" is null.
+   at: texture_2d_get (./servers/rendering/dummy/storage/texture_storage.h:110)
+   GDScript backtrace (most recent call first):
+       [0] _calibrate (res://scripts/components/doll_stage.gd:143)
+  [OK] ╨Ш╨Э╨Т╨Х╨Э╨в╨Р╨а╨м ╨╖╨░╨║╤А╤Л╨▓╨░╨╡╤В ╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤М
+  [OK] ╨┐╨╛╤Б╨╗╨╡ ╨┤╨╕╨░╨╗╨╛╨│╨░ ╨Ъ╤В╤Г╨╗╤Е╤Г ╨┤╨╡╤А╤С╤В╤Б╤П
+  [OK] ╤Й╤Г╨┐╨░╨╗╤М╤Ж╨░ ╨┐╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨░╤О╤В ╨║╤А╤Г╨│╨╛╨╝
+  [OK] ╤Г╨┤╨░╤А ╤Й╤Г╨┐╨░╨╗╨╡╤Ж ╤Б╨╛╤Б╤В╨╛╤П╨╗╤Б╤П
+  [OK] ╤Г╨┤╨░╤А ╤Й╤Г╨┐╨░╨╗╨╡╤Ж ╨╜╨░╨╜╤С╤Б ╤Г╤А╨╛╨╜ (>= 30, ╨▓╨╛╨╖╨╝╨╛╨╢╨╜╤Л ╨║╨╛╨│╤В╨╕ ╨▒╨╛╤Б╤Б╨░)
+  [OK] ╨║╤А╤Г╨│-╨┐╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨╡╨╜╨╕╨╡ ╨┐╨╛╨│╨░╤Б
+  [╨Я╨а╨Ю╨Т╨Р╨Ы] ╨▓╨╡╨╡╤А ╨▒╨╡╨╖╤Г╨╝╨╕╤П: 5 ╨▒╨╛╨╗╤В╨╛╨▓
+  [OK] ╤И╤С╨┐╨╛╤В ╨а'╨╗╤М╨╡╤Е╨░ ╨╖╨▓╤Г╤З╨╕╤В
+  [OK] ╨╜╨░ 70% ╨е╨Я ╨┐╤А╨╕╨╖╨▓╨░╨╜╤Л ╨Ю╤В╤А╨╛╨┤╤М╤П ╨╖╨▓╤С╨╖╨┤
+  [OK] ╨┐╤А╨╕╨╖╨▓╨░╨╜╤Л ╨╕╨╝╨╡╨╜╨╜╨╛ ╨Ю╤В╤А╨╛╨┤╤М╤П ╨╖╨▓╤С╨╖╨┤ (4 ╤И╤В. ╨║ ╨║╨╛╨╜╤Ж╤Г)
+  [OK] ╨╜╨░ 35% ╨е╨Я ╨┐╤А╨╕╨╖╨▓╨░╨╜╤Л ╨╡╤Й╤С ╨Ю╤В╤А╨╛╨┤╤М╤П
+  [OK] ╨╛╤В╤А╨╛╨┤╨╕╨╣ ╨╖╨▓╤С╨╖╨┤ ╤Б╤В╨░╨╗╨╛ ╨╜╨╡ ╨╝╨╡╨╜╤М╤И╨╡ ╤З╨╡╤В╤Л╤А╤С╤Е (4 ╨┐╤А╨╕╨╖╨▓╨░╨╜╤Л)
+  [OK] ╤Д╨░╨╖╨░ 2 ╨╜╨░╤Б╤В╤Г╨┐╨╕╨╗╨░ ╨╜╨░ 40% ╨е╨Я
+  [OK] ╨╜╨╡╨▒╨╛ ╨╜╨░╨┤ ╨а'╨╗╤М╨╡╤Е╨╛╨╝ ╨│╨░╤Б╨╜╨╡╤В (╤В╨╡╨╝╨╜╨╡╨╡ ╨▒╨░╨╖╨╛╨▓╨╛╨│╨╛)
+  [OK] ╨║╨╛╨│╤В╨╕ ╨Ъ╤В╤Г╨╗╤Е╤Г ╨▓ ╤Д╨░╨╖╨╡ 2 ╨▒╤Л╤Б╤В╤А╨╡╨╡
+  [OK] ╨Ъ╤В╤Г╨╗╤Е╤Г ╨┐╨╛╨▓╨╡╤А╨╢╨╡╨╜
+  [OK] ╨╜╨╡╨▒╨╛ ╨▓╨╡╤А╨╜╤Г╨╗╨╛╤Б╤М ╨┐╨╛╤Б╨╗╨╡ ╨┐╨╛╨▒╨╡╨┤╤Л
+  [OK] HUD ╨╝╨╕╤А╨░: ╨╛╨┤╨╜╨░ ╨║╨╜╨╛╨┐╨║╨░ ╨Ш╨Э╨Т╨Х╨Э╨в╨Р╨а╨м
+  [OK] ╨Ш╨Э╨Т╨Х╨Э╨в╨Р╨а╨м ╨╛╤В╨║╤А╤Л╨▓╨░╨╡╤В ╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤М ╨▓ ╨╝╨╕╤А╨╡
+  [OK] ╨Ш╨Э╨Т╨Х╨Э╨в╨Р╨а╨м ╨╖╨░╨║╤А╤Л╨▓╨░╨╡╤В ╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤М
+STEP21 TEST: ╨Я╨а╨Ю╨Т╨Р╨Ы╨Ю╨Т: 1
+ERROR: 1 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
+WARNING: 1 RID of type "CanvasItem" was leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2733)
+WARNING: 3 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 1 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)

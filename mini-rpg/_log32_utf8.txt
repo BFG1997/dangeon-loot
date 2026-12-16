@@ -1,0 +1,81 @@
+﻿Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+Godot_v4.7.2-stable_win64_console.exe : WARNING: Controls: Unsupported controls version: 2.0
+строка:1 знак:513
++ ... u_test")) { & $g --headless --path . ("res://tests/" + $t + ".tscn")  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (WARNING: Contro...ls version: 2.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   at: push_warning (core/variant/variant_utility.cpp:1033)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/autoload/controls.gd:59)
+STEP32 TEST: ╤Н╤В╨░╨╢╨╕ ╤Б ╨┤╨╡╨╝╨╛╨╜╨░╨╝╨╕, ╤Д╨░╨╖╨░ ╨▒╨╡╨╖ ╨╖╨░╤Б╤В╤А╨╡╨▓╨░╨╜╨╕╤П, ╤В╤С╨╝╨╜╨╛╨╡ ╨╛╤А╤Г╨╢╨╕╨╡, ╨╗╤Г╤З ╨╝╨░╨│╨░, ╨╛╨▒╨╛╤А╨╛╤В╨╡╨╜╤М
+  [OK] ╨┤╨╡╨╝╨╛╨╜ ╨┐╤А╨╕╨╖╨▓╨░╨╜ ╨╜╨░ 1-╨╝ ╤Н╤В╨░╨╢╨╡
+ERROR: Parameter "t" is null.
+   at: texture_2d_get (./servers/rendering/dummy/storage/texture_storage.h:110)
+   GDScript backtrace (most recent call first):
+       [0] _calibrate (res://scripts/components/doll_stage.gd:143)
+  [OK] ╨┐╨╛╤Б╨╗╨╡ ╨┐╨╡╤А╨╡╤Е╨╛╨┤╨░ ╨╜╨░ 2-╨╣ ╤Н╤В╨░╨╢ ╨┤╨╡╨╝╨╛╨╜ ╤Б ╨│╨╡╤А╨╛╨╡╨╝ (╤Г╨╖╨╡╨╗ ╨╢╨╕╨▓╨╛╨╣)
+  [OK] ╤Е╨┐ ╨┤╨╡╨╝╨╛╨╜╨░ ╨┐╨╡╤А╨╡╨╜╨╡╤Б╨╗╨╛╤Б╤М
+  [OK] ╨╜╨░ 2-╨╝ ╤Н╤В╨░╨╢╨╡ ╨╡╤Б╤В╤М ╨▓╤А╨░╨│
+  [OK] ╨┤╨╡╨╝╨╛╨╜ ╨╜╨░ ╨╜╨╛╨▓╨╛╨╝ ╤Н╤В╨░╨╢╨╡ ╨С╨м╨Б╨в ╨▓╤А╨░╨│╨╛╨▓
+  [OK] ╨┐╨╛╨▓╤В╨╛╤А╨╜╨╛╨╡ ╨╜╨░╨╢╨░╤В╨╕╨╡ ╨╛╤В╨┐╤Г╤Б╤В╨╕╨╗╨╛ ╨┤╨╡╨╝╨╛╨╜╨░ (╨▒╨╡╨╖ ╨║╤Г╨╗╨┤╨░╤Г╨╜╨░)
+  [OK] ╨┐╨╛╤Б╨╗╨╡ ╨╛╤В╨┐╤Г╤Б╨║╨░ ╨┤╨╡╨╝╨╛╨╜╨░ ╨╝╨╛╨╢╨╜╨╛ ╨┐╨╛╨╖╨▓╨░╤В╤М ╤Б╨╜╨╛╨▓╨░
+  [OK] ╨╜╨░╤И╨╗╨░ ╤В╨╛╨╜╨║╨░╤П ╤Б╤В╨╡╨╜╨░ ╨┤╨╗╤П ╤Д╨░╨╖╨╛╨▓╨╛╨│╨╛ ╤А╤Л╨▓╨║╨░
+  [OK] ╨┐╤А╤Л╨╢╨╛╨║ ╨Т ╨б╨в╨Ю╨а╨Ю╨Э╨г ╤Б╤В╨╡╨╜╤Л ╨▓╤Л╨╜╨╛╤Б╨╕╤В ╨╜╨░ ╨┤╤А╤Г╨│╤Г╤О ╤Б╤В╨╛╤А╨╛╨╜╤Г (╨╜╨╡ ╨╖╨░╤Б╤В╤А╤П╨╗)
+  [OK] ╨┐╨╛╤Б╨╗╨╡ ╤Д╨░╨╖╤Л ╨│╨╡╤А╨╛╨╣ ╨▓ ╨┐╤А╨╡╨┤╨╡╨╗╨░╤Е ╨║╨░╤А╤В╤Л
+  [OK] ╨╖╨░╤Б╤В╤А╤П╨▓╤И╨╡╨│╨╛ ╨▓ ╤Б╤В╨╡╨╜╨╡ ╤А╤Л╨▓╨╛╨║ ╨▓╤Л╤В╨░╤Б╨║╨╕╨▓╨░╨╡╤В ╨╜╨░ ╤Б╨▓╨╛╨▒╨╛╨┤╨╜╨╛╨╡ ╨╝╨╡╤Б╤В╨╛
+  [OK] ╨╖╨░ ╨║╤А╨░╨╣ ╨║╨░╤А╤В╤Л ╤Д╨░╨╖╨╛╨▓╤Л╨╣ ╤А╤Л╨▓╨╛╨║ ╨╜╨╡ ╨╕╨┤╤С╤В (╤И╨░╨│ 32 ╨╜╨╡ ╤Б╨╗╨╛╨╝╨░╨╗ ╤И╨░╨│ 31)
+ERROR: Resumed function '_calibrate()' after await, but class instance is gone. At script: res://scripts/components/dol
+l_stage.gd:113
+   at: resume (modules/gdscript/gdscript_function.cpp:323)
+  [OK] 26 ╤В╤С╨╝╨╜╤Л╤Е ╨┐╤А╨╡╨┤╨╝╨╡╤В╨╛╨▓ ╨╛╨┐╨╕╤Б╨░╨╜╤Л ╨▓ ItemDB
+  [OK] ╤З╨╡╤А╨╡╨┐ ╤И╨╡╨┐╤В╤Г╨╜╨╛╨▓: ╨╖╨╡╨╗╤С╨╜╨░╤П ╤Б╨╝╨╡╤А╤В╤М ╤Б ╤П╨┤╨╛╨╝ (╨╖╨░╨┤╨░╨╗ ╨░╨▓╤В╨╛╤А)
+  [OK] ╨┐╨╛╤Б╨╛╤Е ╨┐╨╛╨│╨╕╨▒╨╡╨╗╨╕: ╤Г╤А╨╛╨╜ ╨╕ ╨▓╤Л╤Б╤В╤А╨╡╨╗ ╨╖╨░ ╨╝╨░╨╜╤Г (╨╖╨░╨┤╨░╨╗ ╨░╨▓╤В╨╛╤А)
+  [OK] ╨▓╨╕╨┤╤Л F-╨░╤В╨░╨║╨╕: bolt/beam/nova ╤Б╤А╨╡╨┤╨╕ ╨╜╨╛╨▓╤Л╤Е ╨┐╤А╨╡╨┤╨╝╨╡╤В╨╛╨▓
+  [OK] ╨▓╨╛╨╕╨╜╤Г ╤З╨╡╤А╨╡╨┐ ╨╜╨╡ ╨┤╨░╤С╤В╤Б╤П (class_rejected)
+  [OK] ╨┤╨╡╨╝╨╛╨╜╨╛╨╛╨╗╨╛╨│ ╨╜╨╛╤Б╨╕╤В ╤З╨╡╤А╨╡╨┐
+  [OK] F-╨░╤В╨░╨║╨░ ╤З╨╡╤А╨╡╨┐╨░ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨░ (╨╝╨░╨╜╨░/╤П╨┤ ╨╜╨░ ╨╝╨╡╤Б╤В╨╡)
+  [OK] ╨╡╤Б╤В╤М ╨▓╤А╨░╨│ ╨┤╨╗╤П ╨▓╤Л╤Б╤В╤А╨╡╨╗╨░
+ERROR: Parameter "t" is null.
+   at: texture_2d_get (./servers/rendering/dummy/storage/texture_storage.h:110)
+   GDScript backtrace (most recent call first):
+       [0] _calibrate (res://scripts/components/doll_stage.gd:143)
+  [OK] ╨▓╤Л╤Б╤В╤А╨╡╨╗ ╤З╨╡╤А╨╡╨┐╨╛╨╝ ╨┐╨╛╨┐╨░╨╗ (╤Г╤А╨╛╨╜)
+  [OK] ╨▓╤А╨░╨│ ╨╛╤В╤А╨░╨▓╨╗╨╡╨╜ (╤П╨┤ ╨╜╨░ ╨╝╨╡╤Б╤В╨╡)
+  [OK] ╤П╨┤ ╤В╨╕╨║╨░╨╡╤В: ╤Е╨┐ ╨▓╤А╨░╨│╨░ ╨┐╤А╨╛╨┤╨╛╨╗╨╢╨░╨╡╤В ╨┐╨░╨┤╨░╤В╤М
+  [OK] ╨╝╨░╨│ ╨▓╨╖╤П╨╗ ╨┐╨╛╤Б╨╛╤Е ╤Г╨│╨╗╨╡╨╣
+  [OK] ╨╝╨░╨│ ╨╜╨░ F ╨┐╨╛╨╗╤Г╤З╨░╨╡╤В ╨╗╤Г╤З ╤Б╨▓╨╛╨╡╨│╨╛ ╨╛╤А╤Г╨╢╨╕╤П (╨┐╨╛╤Б╨╛╤Е ╤Г╨│╨╗╨╡╨╣)
+  [╨Я╨а╨Ю╨Т╨Р╨Ы] ╨╗╤Г╤З ╨╝╨░╨│╨░ ╨▒╤М╤С╤В ╨┐╨╛ ╨┐╤А╤П╨╝╨╛╨╣
+ERROR: Resumed function '_calibrate()' after await, but class instance is gone. At script: res://scripts/components/dol
+l_stage.gd:113
+   at: resume (modules/gdscript/gdscript_function.cpp:323)
+  [OK] ╨│╤А╨░╨┤ ╨╝╨╡╤З╨╡╨╣: 12 ╨║╨╗╨╕╨╜╨║╨╛╨▓ ╨╜╨░ 1-╨╝ ╤Г╤А╨╛╨▓╨╜╨╡
+  [OK] ╨│╤А╨░╨┤ ╨╝╨╡╤З╨╡╨╣: 16 ╨║╨╗╨╕╨╜╨║╨╛╨▓ ╨╜╨░ 3-╨╝ ╤Г╤А╨╛╨▓╨╜╨╡ (12+2├Ч2)
+ERROR: Resumed function '_calibrate()' after await, but class instance is gone. At script: res://scripts/components/dol
+l_stage.gd:113
+   at: resume (modules/gdscript/gdscript_function.cpp:323)
+  [OK] ╤Г ╨▒╨╛╨╝╨╢╨░ ╨╜╨░ T ╨┐╤А╨╡╨▓╤А╨░╤Й╨╡╨╜╨╕╨╡ (30 ╤Б)
+  [OK] ╨▒╨╛╨╝╨╢ ╤Б╤В╨░╨╗ ╨╛╨▒╨╛╤А╨╛╤В╨╜╨╡╨╝: ╨┐╤А╨╕╤С╨╝╤Л ╤Б╨╝╨╡╨╜╨╕╨╗╨╕╤Б╤М
+  [OK] ╨╛╨▒╨╛╤А╨╛╤В╨╡╨╜╤М ╨║╤А╤Г╨┐╨╜╨╡╨╡ ╨▓╤Б╨╡╤Е (╤Б╨┐╤А╨░╨╣╤В ╤Е1.5)
+  [OK] ╨╡╤Б╤В╤М ╨▓╤А╨░╨│ ╨┤╨╗╤П ╨║╨╛╨│╤В╨╡╨╣
+  [OK] ╨║╨╛╨│╤В╨╕: 5 ╤Г╨┤╨░╤А╨╛╨▓ ╨┐╨╛╨┤╤А╤П╨┤ ╨▒╤М╤О╤В ╨▓╤А╨░╨│╨░ (╨▓╨┐╨╗╨╛╤В╤М ╨┤╨╛ ╤Б╨╝╨╡╤А╤В╨╕)
+  [OK] ╨▓╨╛╨╣ ╨╛╨│╨╗╤Г╤И╨╕╨╗ ╨▓╤А╨░╨│╨╛╨▓ ╤Н╤В╨░╨╢╨░
+  [OK] ╨║╤Г╨╗╨┤╨░╤Г╨╜ ╨▓╨╛╤П 12 ╤Б
+  [OK] ╨╡╤Б╤В╤М ╨▓╤А╨░╨│ ╨┤╨╗╤П ╨╜╨░╨▒╤А╨╛╤Б╨░
+  [OK] ╨╜╨░╨▒╤А╨╛╤Б╨╕╨╗╤Б╤П: ╨┐╤А╤Л╨╢╨╛╨║ ╨╜╨░╤З╨░╨╗╤Б╤П
+ERROR: Parameter "t" is null.
+   at: texture_2d_get (./servers/rendering/dummy/storage/texture_storage.h:110)
+   GDScript backtrace (most recent call first):
+       [0] _calibrate (res://scripts/components/doll_stage.gd:143)
+  [OK] ╨▓╤А╨░╨│ ╨б╨к╨Х╨Ф╨Х╨Э: ╨╝╤С╤А╤В╨▓, ╨│╨╡╤А╨╛╨╣ ╤Г ╨╡╨│╨╛ ╨╝╨╡╤Б╤В╨░
+  [OK] ╨╛╤В ╤Б╤К╨╡╨┤╨╡╨╜╨╜╨╛╨│╨╛ ╨╛╤Б╤В╨░╨╗╨╛╤Б╤М ╨╝╤П╤Б╨╛ (+1 ╨▓ ╤Б╤Г╨╝╨║╤Г)
+  [OK] ╤Б╨╝╨╡╨╜╨░ ╤Д╨╛╤А╨╝╤Л ╨╜╨░ ╨║╤Г╨╗╨┤╨░╤Г╨╜╨╡ ╨╜╨╡ ╤А╨░╨▒╨╛╤В╨░╨╡╤В
+  [OK] T ╨╛╨▒╨╛╤А╨╛╤В╨╜╤П ╨▓╨╛╨╖╨▓╤А╨░╤Й╨░╨╡╤В ╤З╨╡╨╗╨╛╨▓╨╡╨║╨░ (╨╕ ╤Б╤В╨░╨▓╨╕╤В 30 ╤Б ╨║╤Г╨╗╨┤╨░╤Г╨╜)
+  [OK] ╨╝╤П╤Б╨╛ ╨▓ ItemDB: ╨╡╨┤╨░, 35 ╤Е╨┐, ╤Ж╨╡╨╜╨░ 12
+STEP32 TEST: ╨Я╨а╨Ю╨Т╨Р╨Ы╨Ю╨Т: 1
+WARNING: 15 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 5 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)

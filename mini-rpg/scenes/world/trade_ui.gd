@@ -3,9 +3,16 @@
 ## (кнопка «ТОРГОВАТЬ», см. dialogue_ui.gd): TradeUI.open(trader).
 ## trader = {"name", "role", "goods": ["item_id", ...]}.
 ## Запас у торговцев бесконечный; непродажные уники помечены в ItemDB.
+## Шаг 22: прилавок лавки пополняется тем, что герой ей продал
+## (Game.merchant_stock, смотря что это и какой торговец).
+## Шаг 23 (фикс лавки демона): проданное ДЕМОНУ оседает в ЕГО лавке
+## (Game.demon_stock) — демон перепродаёт купленное со своей скидкой,
+## прилавки живых торговцев при продаже демону не трогаются.
 ## Шаг 8: лавка демона — trader содержит "demon": true. Ассортимент —
 ## товары павших торговцев, цены со скидкой Game.demon_discount_pct()
 ## (-10% за каждого убитого NPC): покупка через Game.buy_from_demon().
+## Шаг 24 (мутация): когда открыт последний данж, все NPC замутантов и
+## торгуют ДОРОЖЕ (+50% — Game.npc_buy_price). Демон не мутирует.
 class_name TradeUI
 extends CanvasLayer
 
@@ -174,13 +181,22 @@ func _refresh() -> void:
     if _tab == "buy":
         if _is_demon:
             _hint_label.text = "Лавка демона: скидка %d%% — минус 10%% за каждого убитого жителя. Товары павших торговцев. Запас бесконечен." % Game.demon_discount_pct()
+        elif Game.mutation_active():
+            _hint_label.text = "Торговец замутился: он говорит на языке, которого нет, но торгует — ДОРОЖЕ на 50%%. Пустота забирает свою долю. Продажа своих вещей — за половину цены."
         else:
-            _hint_label.text = "Запас лавки бесконечен. Продажа своих вещей — за половину цены."
+            _hint_label.text = "Запас лавки бесконечен, а прилавок растёт: продал торговцу оружие, броню или еду — он теперь сам это продаёт. Продажа своих вещей — за половину цены."
         var goods: Array = _trader.get("goods", [])
         if goods.is_empty():
             _rows.add_child(_make_empty_label("У этого NPC нечего покупать."))
         for item_id in goods:
             _rows.add_child(_make_buy_row(String(item_id)))
+    elif _is_demon:
+        _hint_label.text = "Продай демону оружие, броню или еду — он выставит это в своей лавке со скидкой. Уники торговцы не берут."
+        if Game.inventory.is_empty():
+            _rows.add_child(_make_empty_label("Сумка пуста."))
+        for i in range(Game.inventory.size()):
+            _rows.add_child(_make_sell_row(i))
+        return
     else:
         _hint_label.text = "Продать можно вещи с меткой цены. Уники торговцы не берут."
         if Game.inventory.is_empty():
@@ -203,9 +219,14 @@ func _make_buy_row(item_id: String) -> Control:
     var row := _row_base()
     _row_icon(row, ItemDB.icon(item_id))
     _row_info(row, ItemDB.title(item_id), ItemDB.desc(item_id))
-    var price := Game.demon_price(item_id) if _is_demon else ItemDB.price(item_id)
+    # Шаг 24: у обычного торговца цена через Game.npc_buy_price —
+    # мутант торгует дороже (+50%), у демона своя скидка (не менялась).
+    var price := Game.demon_price(item_id) if _is_demon \
+        else Game.npc_buy_price(item_id)
     var price_label := Label.new()
     if _is_demon and price < ItemDB.price(item_id):
+        price_label.text = "%d з. (было %d)" % [price, ItemDB.price(item_id)]
+    elif not _is_demon and price > ItemDB.price(item_id):
         price_label.text = "%d з. (было %d)" % [price, ItemDB.price(item_id)]
     else:
         price_label.text = "%d з." % price
@@ -311,7 +332,9 @@ func _on_buy_pressed(item_id: String) -> void:
     _refresh()
 
 func _on_sell_pressed(index: int) -> void:
-    if not Game.sell_item(index):
+    # Шаг 23: в лавке демона ПРОДАЖА кладёт вещь на ЕГО прилавок
+    # (Game.demon_stock), а не живому торговцу профиля.
+    if not Game.sell_item(index, _is_demon):
         _hint_label.text = "Эту вещь продать не получится."
         return
     _refresh()

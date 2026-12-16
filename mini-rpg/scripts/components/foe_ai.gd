@@ -40,7 +40,7 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
         if spr == null:
                 var legacy := AnimatedSprite2D.new()
                 legacy.sprite_frames = d._make_frames(load(String(def["sheet"])))
-                legacy.position = Vector2(0, -d.CHAR_H / 2.0)
+                legacy.position = Vector2(0, -d.CHAR_H / 2.0 + 3.0)
                 # шаг 19: враги чуть крупнее, элита — заметно крупнее
                 legacy.scale = Vector2(d.ELITE_SIZE_MULT, d.ELITE_SIZE_MULT) if elite \
                         else Vector2(d.FOE_SIZE_MULT, d.FOE_SIZE_MULT)
@@ -54,7 +54,7 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
         var circle := CircleShape2D.new()
         circle.radius = 6.0 if elite else 5.0
         body_shape.shape = circle
-        body_shape.position = Vector2.ZERO
+        body_shape.position = Vector2(0, -2)
         body.add_child(body_shape)
         node.add_child(body)
         var hp := maxi(1, int(def["hp"]))
@@ -110,7 +110,7 @@ static func spawn_boss(d, tile: Vector2i) -> void:
                 var legacy := AnimatedSprite2D.new()
                 legacy.sprite_frames = d._make_frames(load(String(def["sheet"])),
                         d.CHAR_W * s, d.CHAR_H * s)
-                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0)
+                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0 + 3.0)
                 legacy.scale = Vector2(d.BOSS_SIZE_MULT, d.BOSS_SIZE_MULT)   # шаг 19
                 legacy.play("idle_down")
                 spr = legacy
@@ -122,7 +122,7 @@ static func spawn_boss(d, tile: Vector2i) -> void:
         var circle := CircleShape2D.new()
         circle.radius = 5.0 * s
         body_shape.shape = circle
-        body_shape.position = Vector2.ZERO
+        body_shape.position = Vector2(0, -2)
         body.add_child(body_shape)
         node.add_child(body)
         var hp := maxi(1, int(def["hp"]))
@@ -220,6 +220,10 @@ static func update_foes(d, delta: float) -> void:
                 var def: Dictionary = foe["def"]
                 var node: Node2D = foe["node"]
                 var spr = foe["sprite"]
+                # ШАГ 55: правдоподобный шаг — темп анимации куклы и боб
+                # легаси-спрайта согласованы с ФАКТИЧЕСКОЙ скоростью врага
+                # (включая отбрасывание импульсом).
+                tick_foe_bob(d, foe, spr, delta)
                 # ШАГ 42 (проваливание под пол — аварийный fail-safe).
                 # Основная защита — скользящее движение (FoeNav.slide_move)
                 # и импульсы отбрасывания вместо телепортов: центр врага
@@ -570,6 +574,41 @@ static func move_foe(d, node: Node2D, dirv: Vector2, speed: float,
         if dirv == Vector2.ZERO or speed <= 0.0:
                 return
         FoeNav.slide_move(d, node, dirv, speed * delta)
+
+## ---------- шаг 55: согласование походки врага с его скоростью ----------
+## Враги больше не «плывут» над полом: 3D-кукла получает точный темп
+## (set_speed_hint по факту перемещения за кадр), а легаси-спрайт —
+## покачивание корпуса и speed_scale. Боб лёгкий (≤1.5 px), ноги
+## «касаются» пола на постановке — считаем от пройденного пути.
+const FOE_STRIDE_CYCLE := 52.0   # px пути на полный цикл (2 шага)
+
+static func tick_foe_bob(d, foe: Dictionary, spr, delta: float) -> void:
+        if spr == null or not (spr is Node2D):
+                return
+        var node: Node2D = foe["node"]
+        var prev: Vector2 = foe.get("bob_prev", node.position)
+        var speed := (node.position - prev).length() / maxf(delta, 0.0001)
+        foe["bob_prev"] = node.position
+        if spr is CharDoll:
+                # 3D-кукла: темп её собственного цикла ходьбы (боб внутри куклы)
+                (spr as CharDoll).set_speed_hint(
+                        clampf(speed / 95.0, 0.4, 2.0) if speed > 12.0 else 1.0)
+                return
+        # легаси-спрайт: базовая высота + покачивание вверх на переносе
+        var base_y: float = foe.get("bob_base_y", spr.position.y)
+        foe["bob_base_y"] = base_y
+        if speed < 12.0:
+                # остановился — корпус мягко опускается на пол
+                spr.position.y = lerpf(spr.position.y, base_y,
+                        1.0 - exp(-14.0 * delta))
+                return
+        var phase := fmod(float(foe.get("bob_phase", 0.0))
+                + speed * delta / FOE_STRIDE_CYCLE, 1.0)
+        foe["bob_phase"] = phase
+        spr.position.y = base_y - 1.5 * absf(sin(TAU * phase))
+        if spr is AnimatedSprite2D:
+                (spr as AnimatedSprite2D).speed_scale = clampf(
+                        speed / 95.0, 0.55, 1.9)
 
 ## ---------- отбрасывание импульсом (шаг 42) ----------
 ## Попадание СВЕСИЛО физический толчок: враг уходит от удара скольжением
@@ -943,12 +982,11 @@ static func _move_demon_along_path(w, demon: Dictionary, delta: float) -> bool:
                 wp = path[0]
                 dirv = wp - node.position
         var step: float = w.DEMON_SPEED * delta
-        var nx: Vector2 = node.position + Vector2(dirv.x, 0.0) * step
-        if not w._tile_is_solid(nx):
-                node.position.x = nx.x
-        var ny: Vector2 = node.position + Vector2(0.0, dirv.y) * step
-        if not w._tile_is_solid(ny):
-                node.position.y = ny.y
+        # ШАГ 56: раньше сдвиг по каждой оси считался как dirv.x * step, где
+        # dirv — ВЕКТОР ДО ПУТЕВОЙ ТОЧКИ (до 24 px), т.е. шаг раздувался в
+        # разы и демон проскакивал углы/въезжал в стены. Теперь — скользящее
+        # движение с нормализованным направлением и подвыборкой (FoeNav).
+        var moved := FoeNav.slide_move(w, node, dirv, step)
         if node.position.distance_to(wp) <= FoeNav.WAYPOINT_EPS:
                 path.remove_at(0)
-        return true
+        return moved != Vector2.ZERO

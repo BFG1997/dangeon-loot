@@ -103,14 +103,11 @@ static func flee_from_hero(host, rec: Dictionary, delta: float) -> bool:
     var away: Vector2 = node.position - (host.player as Node2D).position
     var dirv := away.normalized() if away.length() > 1.0 else Vector2.RIGHT
     var speed: float = float((rec.get("def", {}) as Dictionary).get("speed", 60.0))
-    var base := node.position
-    var step := speed * delta
-    var nx: Vector2 = base + Vector2(dirv.x, 0.0) * step
-    if not host._tile_is_solid(nx):
-        node.position.x = nx.x
-    var ny: Vector2 = base + Vector2(0.0, dirv.y) * step
-    if not host._tile_is_solid(ny):
-        node.position.y = ny.y
+    # ШАГ 56: бегство тоже идёт через FoeNav.slide_move — раньше проверялся
+    # только ЦЕНТР по осям, и обезумевший от страха враг вжимался корпусом
+    # в фасад/застревал в углу. Теперь тело (BODY_R) не входит в стену,
+    # подвыборка шага не даёт проскочить угол, а вдоль стены враг скользит.
+    FoeNav.slide_move(host, node, dirv, speed * delta)
     if spr != null:
         FoeAi.foe_anim(spr, dirv)
     return true

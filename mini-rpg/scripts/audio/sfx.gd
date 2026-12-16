@@ -47,6 +47,8 @@ const SOUNDS := {
     # шаг 27: боевая система
     "crit": "sfx_crit.wav",           # критический удар (жёлтая цифра)
     "dash": "sfx_dash.wav",           # рывок-уклонение
+    # шаг 55: правдоподобная ходьба — постановка стопы героя
+    "step": "sfx_step.wav",           # шаг по камню (тихий, с питч-джиттером)
 }
 
 ## Шаг 27: три варианта тона для боевых звуков (удар/попадание/боль/смерть):
@@ -55,6 +57,12 @@ const VARIANT_PITCHES := [0.92, 1.0, 1.08]
 
 static var _streams := {}               # кэш загруженных AudioStream
 static var _ambient_player: AudioStreamPlayer = null
+# ШАГ 55: СВОЙ генератор для питч-джиттера — аудио НЕ трогает игровой
+# RNG (seed() сцен/тестов): раньше каждый вызов play() сдвигал глобальный
+# поток, и детерминированные тесты зависели от того, сколько звуков
+# успело проиграться (например, от числа шагов героя).
+static var _pitch_rng := RandomNumberGenerator.new()
+static var _pitch_rng_ready := false
 
 ## Загрузить (и закэшировать) поток по полному пути.
 static func _stream_for(path: String) -> AudioStream:
@@ -81,7 +89,11 @@ static func play(sound: String, volume_db: float = 0.0,
     player.volume_db = volume_db
     player.pitch_scale = pitch_base
     if pitch_jitter > 0.0:
-        player.pitch_scale *= 1.0 + randf_range(-pitch_jitter, pitch_jitter)
+        if not _pitch_rng_ready:
+            _pitch_rng.randomize()   # энтропия ОС — только для звука
+            _pitch_rng_ready = true
+        player.pitch_scale *= 1.0 + _pitch_rng.randf_range(
+                -pitch_jitter, pitch_jitter)
     tree.root.add_child(player)
     player.finished.connect(player.queue_free)
     player.play()
@@ -90,7 +102,8 @@ static func play(sound: String, volume_db: float = 0.0,
 ## Для swing/hit/hurt/die вместо одного и того же сэмпла.
 static func play_variant(sound: String, volume_db: float = 0.0) -> void:
     play(sound, volume_db, 0.0,
-        float(VARIANT_PITCHES[randi() % VARIANT_PITCHES.size()]))
+        float(VARIANT_PITCHES[_pitch_rng.randi_range(
+                0, VARIANT_PITCHES.size() - 1)]))
 
 ## Запустить зацикленный эмбиент (владелец — сцена; при смене сцены
 ## вызывается stop_ambient). У WAV включается луп на весь файл.

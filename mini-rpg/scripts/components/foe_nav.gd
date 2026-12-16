@@ -88,8 +88,8 @@ static func free_spot_near(host, pos: Vector2, r: float = BODY_R) -> Vector2:
                     continue
                 var t := t0 + Vector2i(dx, dy)
                 var p := tile_center(host, t)
-                if clear_at(host, p, r):
-                    return p
+                if clear_at(host, p + Vector2(0, 2), r):
+                    return p + Vector2(0, 2)
     return Vector2.INF
 
 ## Точка решётки по мировой позиции (данж: ромб изометрии; мир: 16 px).
@@ -157,11 +157,10 @@ static func build(host) -> void:
 
 ## ШАГ 48: ТОЧЕЧНОЕ обновление навигации — клетка стала проходимой
 ## (дверь открылась). Добавляем точку и связываем с соседями в ОБЕИХ
-## графах (врагов и героя) БЕЗ полной перестройки уровня. doorway=true
-## подтверждает реальный проём двери, для которого выборка по восьми точкам
-## слишком консервативна. Безопасно при повторном вызове: связи не дублируются
+## графах (врагов и героя) БЕЗ полной перестройки уровня. Безопасно
+## при повторном вызове: точка уже есть — связи не дублируются
 ## (connect_points с bidirectional=true идемпотентен по паре).
-static func open_cell(host, t: Vector2i, doorway := false) -> void:
+static func open_cell(host, t: Vector2i) -> void:
     if not walkable(host, t):
         return
     var w: int = host.get("_nav_w")
@@ -170,11 +169,10 @@ static func open_cell(host, t: Vector2i, doorway := false) -> void:
         astar.add_point(_id(t, w), tile_center(host, t))
         _link_neighbors(astar, host, t, w)
     var hero: AStar2D = host.get("_hero_astar")
-    if hero != null and not hero.has_point(_id(t, w)) \
-            and (doorway or HeroNav.hero_clear(host, tile_center(host, t))):
+    if hero != null and not hero.has_point(_id(t, w)):
         hero.add_point(_id(t, w), tile_center(host, t))
         var tight: bool = host.get("_dungeon_id") != null \
-                        and not clear_at(host, tile_center(host, t), HeroNav.HERO_R + 2.0)
+                        and not clear_at(host, tile_center(host, t), HeroNav.HERO_R)
         hero.set_point_weight_scale(_id(t, w),
                 HeroNav.TIGHT_COST if tight else 1.0)
         _link_neighbors(hero, host, t, w)

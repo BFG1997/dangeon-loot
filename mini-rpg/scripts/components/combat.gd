@@ -58,6 +58,35 @@ const DASH_TIME := 0.16         # длительность рывка, сек
 const DASH_SPEED := 300.0       # ~48 px за рывок (план: 40-60 px)
 const DASH_DOUBLE_TAP_MS := 250 # двойное нажатие направления = рывок
 
+# ------------------------- ШАГ 55: правдоподобная ходьба (инерция)
+
+## Герой больше не «вкл/выкл» на полной скорости: скорость НАРАСТАЕТ
+## (разгон), ГАСНЕТ при отпускании (короткое скольжение ~3 px) и уходит
+## в юз при развороте на 180°. После рывка избыток скорости (300 -> 95)
+## плавно сбрасывается тем же торможением — рывок заканчивается юзом.
+const WALK_ACCEL := 950.0        # разгон, px/с² (полная скорость за ~0.1 с)
+const WALK_DECEL := 1500.0       # торможение: скольжение 95²/(2·1500) ≈ 3 px
+const WALK_TURN_DECEL := 2300.0  # разворот против хода — юз
+
+## Шаг к целевой скорости с ускорением/торможением (вместо мгновенного
+## присвоения). steering: разгон к цели; торможение — цель ниже текущей
+## или нулевая; юз — цель направлена против текущего движения.
+static func steer_walk(vel: Vector2, target: Vector2, delta: float) -> Vector2:
+    var dv := target - vel
+    if dv.length() <= 0.0001:
+        return target
+    var rate := WALK_ACCEL
+    if target == Vector2.ZERO:
+        rate = WALK_DECEL
+    elif vel.length() > 30.0 and vel.dot(target) < 0.0:
+        rate = WALK_TURN_DECEL
+    elif vel.length() > target.length():
+        rate = WALK_DECEL
+    var step := rate * delta
+    if dv.length() <= step:
+        return target
+    return vel + dv / dv.length() * step
+
 # ---------------------------------------- приём героя (шаг 29/30)
 
 ## У каждого героя СВОЙ приём (таблица ABILITIES[hero]["dash"]), с шага 30

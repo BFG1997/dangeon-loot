@@ -113,10 +113,13 @@ func _ready() -> void:
             vel_diag.length() <= 96.0)
 
     # ============ 2. после отпускания WASD — стоп ======================
+    # ШАГ 55: инерция — короткое скольжение при торможении (95²/(2·1500)
+    # ≈ 3 px юзом) вместо мгновенной заморозки. За 0.5 с герой гаран-
+    # тированно стоит: порог 6 px = торможение + запас на jitter кадров.
     var pos2: Vector2 = d.player.position
     await frames(30)
-    check("2. после отпускания WASD герой останавливается",
-            d.player.position.distance_to(pos2) < 2.0)
+    check("2. после отпускания WASD герой останавливается (юз ≤6 px)",
+            d.player.position.distance_to(pos2) < 6.0)
 
     # ============ 3. клик НЕ рулит движением (курс команд нет) ========
     var target3: Vector2 = clear_floor_point(d, d.player.position, 100.0)

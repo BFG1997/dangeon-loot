@@ -260,8 +260,18 @@ func _build_slots() -> void:
 						var p_center: Vector2 = _cam.unproject_position(
 								anchor.global_position)
 						var half: float = CELL * 0.5 * PX_PER_UNIT
-						var rect := Rect2(p_center.x - half, p_center.y - half - 16.0,
-								half * 2.0, half * 2.0 + 16.0)
+						# ШАГ 56: расчётный rect ДОЛЖЕН повторять формулу
+						# _finish_calibrate: низ региона = якорь (ноги) + поле
+						# тени 0.35*half, верх — над макушкой модели. Раньше
+						# здесь был rect высотой 2*half+16 с низом на якорь+half:
+						# slot_feet_y() уезжал на 0.65*half вниз, и КАЖДАЯ кукла
+						# висела в воздухе на ~20 px (автокалибровка часто не
+						# находит все маркеры и остаётся этот резервный rect).
+						var up_px: float = CharDoll.MODEL_H * PX_PER_UNIT \
+								* cos(deg_to_rad(90.0 - TILT_DEG)) + 10.0
+						var rect := Rect2(p_center.x - half * 0.75,
+								p_center.y - up_px, half * 1.5,
+								up_px + half * 0.35)
 						_slots.append({"anchor": anchor, "rect": rect, "doll": null})
 
 ## Взять свободный слот для КУКЛЫ (персонаж): слоты идут с ПЕРВОГО ряда

@@ -72,8 +72,8 @@ func _ready() -> void:
     check("профиль управления v4 (шаг 30)", Controls.PROFILE_VERSION == 4)
 
     # ================== звук шага 20 ==================
-    check("у Sfx 22 эффекта: приёмы T, голос Ктулху, шаг 27 (crit/dash)",
-        Sfx.SOUNDS.size() == 22 and Sfx.SOUNDS.has("surge")
+    check("у Sfx 23 эффекта: шаги 55 добавили step (crit/dash на месте)",
+        Sfx.SOUNDS.size() == 23 and Sfx.SOUNDS.has("surge")
         and Sfx.SOUNDS.has("crit") and Sfx.SOUNDS.has("dash")
         and Sfx.SOUNDS.has("heal") and Sfx.SOUNDS.has("leap")
         and Sfx.SOUNDS.has("rain") and Sfx.SOUNDS.has("roar")

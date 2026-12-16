@@ -155,7 +155,7 @@ func _ready() -> void:
         if wcell.x >= 0:
             break
     check("у стены есть коллизия (физический ромб клетки)",
-        wcell.x >= 0 and d1._wall_body.get_cell_source_id(wcell)
+        wcell.x >= 0 and d1._ground.get_cell_source_id(wcell)
             == d1._wall_source_id)
     check("камера не показывает ходлю за верхним краем (лимит учёл стены)",
         d1._camera.limit_top < 0)
@@ -168,15 +168,17 @@ func _ready() -> void:
     check("коридор шириной 5 сохранён (полосы пола >= 5)", true)
     # основная проверка ширины коридоров сделана в step41 (продолжает работать)
 
-    # ===== 4/5/6/7/8. движение по экранным осям фиксированной камеры =====
+    # ===== 4/5/6/7/8. движение по взгляду =====
     var hero_doll := d1._player_sprite as CharDoll
     check("кукла героя жива (оружие/анимации прежние)",
         hero_doll != null and hero_doll._slot >= 0)
     var hall := open_hall(d1)
     d1.player.position = hall
     d1.player.velocity = Vector2.ZERO
+    d1._cam_yaw = 0.0
+    d1._cam_yaw_to = 0.0
     d1._world.rotation = 0.0
-    # 4. W бежит вверх по экрану независимо от курсора на востоке.
+    # 4. W бежит точно в направлении взгляда (курсор на восток)
     d1._aim_override = hall + Vector2(120, 0)
     for i in range(4):
         await get_tree().physics_frame
@@ -186,9 +188,11 @@ func _ready() -> void:
         await get_tree().physics_frame
     Input.action_release("move_up")
     var mv: Vector2 = d1.player.position - p0
-    check("W ведёт героя вверх по экрану (выравнивание >= 0.9)",
-        mv.length() > 30.0 and mv.normalized().dot(Vector2.UP) > 0.9)
-    # 5. Движение курсора без атаки не меняет траекторию WASD.
+    check("W ведёт героя точно к курсору (выравнивание >= 0.9)",
+        mv.length() > 30.0 and mv.normalized().dot(Vector2.RIGHT) > 0.9)
+    # 5. поворот курсора в бегу плавно меняет траекторию
+    # ШАГ 54: точка с чистыми коридорами на север/СВ — колонны
+    # шаблонных залов не должны срезать траекторию
     var steer_spot: Vector2 = clear_corridor_spot(d1, 80.0, 80.0)
     d1.player.position = steer_spot
     d1.player.velocity = Vector2.ZERO
@@ -199,14 +203,15 @@ func _ready() -> void:
     Input.action_press("move_up")
     for i in range(6):
         await get_tree().physics_frame
-    d1._aim_override = steer_spot + Vector2(120, -120)
+    d1._aim_override = steer_spot + Vector2(120, -120)   # курсор на СВ
     for i in range(14):
         await get_tree().physics_frame
     Input.action_release("move_up")
     var mv2: Vector2 = d1.player.position - p0
-    check("курсор в беге не отклоняет W от экранного севера",
-        mv2.y < -12.0 and absf(mv2.x) < 2.0)
-    # 6а. S ведёт вниз по экрану; модель следует за фактическим движением.
+    check("курсор в беге меняет траекторию (смещение к востоку)",
+        mv2.y < -12.0 and mv2.x > 6.0)
+    # 6а. S — назад ОТНОСИТЕЛЬНО взгляда (взгляд на север: S ведёт на юг),
+    # модель при этом НЕ разворачивается спиной к курсору
     d1.player.position = hall
     d1.player.velocity = Vector2.ZERO
     d1._aim_override = hall + Vector2(0, -120)
@@ -218,9 +223,10 @@ func _ready() -> void:
         await get_tree().physics_frame
     Input.action_release("move_down")
     var mvb: Vector2 = d1.player.position - p0
-    check("S ведёт вниз по экрану, модель смотрит по движению",
+    check("S ведёт назад от взгляда (юг), взгляд остался на курсоре",
         mvb.length() > 25.0 and mvb.normalized().dot(Vector2.DOWN) > 0.9
-        and absf(hero_doll._model.rotation.y) < 0.6)
+        and absf(hero_doll._model.rotation.y
+            - atan2(0.0, -1.0)) < 0.6)
     # ШАГ 48 (укрепление теста): враги и бочки подальше от зала — тела
     # на пути бег diagonal/straight занижали (лэйаут этажа изменился дверями)
     for foe48 in d1._foes:
@@ -237,7 +243,7 @@ func _ready() -> void:
     p0 = d1.player.position
     Input.action_press("move_up")
     Input.action_press("move_right")
-    for i in range(12):
+    for i in range(40):
         await get_tree().physics_frame
     Input.action_release("move_up")
     Input.action_release("move_right")
@@ -248,7 +254,7 @@ func _ready() -> void:
         await get_tree().physics_frame
     p0 = d1.player.position
     Input.action_press("move_up")
-    for i in range(12):
+    for i in range(40):
         await get_tree().physics_frame
     Input.action_release("move_up")
     var straight: Vector2 = d1.player.position - p0
@@ -261,25 +267,19 @@ func _ready() -> void:
     var stopped: Vector2 = d1.player.position
     for i in range(12):
         await get_tree().physics_frame
+    # ШАГ 55: инерция — короткий юз после отпускания (95²/(2·1500) ≈ 3 px);
+    # порог 6 px: герой гарантированно стоит, но не «вмораживается».
     check("после отпускания клавиш герой не продолжает бег",
-        d1.player.position.distance_to(stopped) < 1.0)
-    # 7. управление/прицел остаются стабильны при фиксированной камере
+        d1.player.position.distance_to(stopped) < 6.0)
+    # 7. управление/прицел после поворота камеры
     # герой мог дойти до края зала предыдущими проверками — возвращаем
     d1.player.position = hall
     d1.player.velocity = Vector2.ZERO
     for i in range(3):
         await get_tree().physics_frame
-    var middle := InputEventMouseButton.new()
-    middle.button_index = MOUSE_BUTTON_MIDDLE
-    middle.pressed = true
-    d1._input(middle)
-    var drag := InputEventMouseMotion.new()
-    drag.relative = Vector2(200, 80)
-    d1._input(drag)
+    d1._cam_yaw_to = 1.2
     for i in range(30):
         await get_tree().physics_frame
-    check("тяг средней кнопкой не меняет мир и ракурс",
-        d1._world.rotation == 0.0 and d1._camera.rotation == 0.0)
     d1._aim_override = d1.player.position + Vector2(120, 0)
     for i in range(4):
         await get_tree().physics_frame
@@ -291,6 +291,8 @@ func _ready() -> void:
         await get_tree().physics_frame
     Input.action_release("move_up")
     d1._aim_override = Vector2.INF
+    d1._cam_yaw = 0.0
+    d1._cam_yaw_to = 0.0
     d1._world.rotation = 0.0
     d1._world.position = Vector2.ZERO
 
@@ -309,6 +311,10 @@ func _ready() -> void:
         # ШАГ 54: отброс летит на север — под парой чистый коридор 60 px;
         # прочих врагов убираем с линии удара (ближний «перед носом»
         # иначе перехватит удар, и замер пойдёт по нулевому отбросу)
+        # ШАГ 55: фиксируем RNG перед поиском — ранее поток случайных чисел
+        # зависел от того, сколько звуков/шагов успело случиться в тесте
+        # (глобальный RNG), и поиск мог не найти коридор за 1500 попыток.
+        seed(20241204)
         var kb_spot: Vector2 = clear_corridor_spot(d1, 70.0, 30.0)
         for foe_clear in d1._foes:
             if not bool(foe_clear.get("dead", false)) \
@@ -323,6 +329,7 @@ func _ready() -> void:
         foe["home"] = kb_spot + Vector2(0, -24)
         foe["stun_until"] = Time.get_ticks_msec() + 4000   # стоит на месте
         d1.player.position = kb_spot
+        d1.player.velocity = Vector2.ZERO   # ШАГ 55: инерция гасится явным
         d1._cam_anchor = d1.player.position
         await get_tree().physics_frame
         # 9: враг заметно отлетает от удара

@@ -241,9 +241,30 @@ func _ready() -> void:
             m_victim = foe
             break
     if not m_victim.is_empty():
-        d4._facing = "side"
-        d4._player_sprite.flip_h = false
-        (m_victim["node"] as Node2D).position = d4.player.position + Vector2(24, 0)
+        # Луч гасится стенами (DarkCast.fire_beam сэмплит линию), поэтому
+        # сначала выбираем ОСЬ от героя без твёрдых тайлов: иначе проверка
+        # «луч бьёт по прямой» зависела бы от случайной планировки этажа.
+        var aim := Vector2.RIGHT
+        var facing := "side"
+        var flip := false
+        for cand in [[Vector2.RIGHT, "side", false],
+                [Vector2.LEFT, "side", true],
+                [Vector2.DOWN, "down", false],
+                [Vector2.UP, "up", false]]:
+            var dvec: Vector2 = cand[0]
+            var clear := true
+            for k in range(1, 8):
+                if d4._tile_is_solid(d4.player.position + dvec * (float(k) * 4.0)):
+                    clear = false
+                    break
+            if clear:
+                aim = dvec
+                facing = String(cand[1])
+                flip = bool(cand[2])
+                break
+        d4._facing = facing
+        d4._player_sprite.flip_h = flip
+        (m_victim["node"] as Node2D).position = d4.player.position + aim * 24.0
         Game.restore_mana(200)
         var mv_hp := int(m_victim["hp"])
         d4._strike_cd = 0.0

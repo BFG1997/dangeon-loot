@@ -419,12 +419,13 @@ func _ready() -> void:
         and int(ItemDB.get_item("key_depths").get("price", -1)) == 0 \
         and int(ItemDB.get_item("key_ancients").get("price", -1)) == 0)
     # звук: 14 SFX-файлов и жуткий эмбиент сгенерированы
-    check("Sfx: 22 эффекта описаны (шаг 21 — голос Ктулху, шаг 27 — бой)",
-        Sfx.SOUNDS.size() == 22 and Sfx.SOUNDS.has("surge")
+    # ШАГ 55: +1 «step» — постановка стопы героя (правдоподобная ходьба)
+    check("Sfx: 23 эффекта описаны (шаг 21/27/55: голос, бой, шаги)",
+        Sfx.SOUNDS.size() == 23 and Sfx.SOUNDS.has("surge")
         and Sfx.SOUNDS.has("heal") and Sfx.SOUNDS.has("leap")
         and Sfx.SOUNDS.has("rain") and Sfx.SOUNDS.has("roar")
         and Sfx.SOUNDS.has("slam") and Sfx.SOUNDS.has("crit")
-        and Sfx.SOUNDS.has("dash"))
+        and Sfx.SOUNDS.has("dash") and Sfx.SOUNDS.has("step"))
     var sfx_files_ok := true
     for s_name in Sfx.SOUNDS:
         if not ResourceLoader.exists(Sfx.SFX_DIR + String(Sfx.SOUNDS[s_name])):

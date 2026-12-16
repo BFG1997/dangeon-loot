@@ -62,9 +62,8 @@ func _ready() -> void:
         var r := String(g[t.y][t.x + 1])
         var u := String(g[t.y - 1][t.x])
         var dn := String(g[t.y + 1][t.x])
-        var kind := "D" if bool(rec["locked"]) else "d"
-        var horiz := (l == "#" or l == kind) and (r == "#" or r == kind)
-        var vert := (u == "#" or u == kind) and (dn == "#" or dn == kind)
+        var horiz := l == "#" and r == "#"
+        var vert := u == "#" and dn == "#"
         if not (horiz or vert):
             perpend = false   # дверь не в сплошной стене
             continue

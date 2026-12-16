@@ -12,11 +12,14 @@
 ##   7) ШАГ 52: дверь на ЮЖНОЙ (0,-1) или ВОСТОЧНОЙ (-1,0) стороне —
 ##      только там фасад блока виден из коридора (в изометрии DIAMOND_DOWN);
 ##   8) ШАГ 52: наружная клетка — коридор: не внутри НИ ОДНОЙ комнаты
-##      этажа (дверь ведёт из коридора, не из чужого помещения).
+##      этажа (дверь ведёт из коридора, не из чужого помещения);
+##   9) ШАГ 57: проём — ПАРА клеток кольца вдоль стены (герой-круг r=5
+##      не пролезает в ромб одной клетки), партнёр — стена «#» той же
+##      стороны кольца, его наружная клетка — достижимый коридор.
 ## Запуск: godot --headless --path . res://tests/door_test.tscn
 extends Node
 
-const N_SEEDS := 3
+const N_SEEDS := 100
 
 var problems := 0
 var plain_total := 0
@@ -62,8 +65,8 @@ func check_door(grid: Array, sd: int, kind: String, t: Vector2i,
     var u := String(grid[t.y - 1][t.x])
     var d2 := String(grid[t.y + 1][t.x])
     # 1) дверь в сплошной стене: одна ось — стены с обеих сторон
-    var horiz_wall := (l == "#" or l == kind) and (r == "#" or r == kind)
-    var vert_wall := (u == "#" or u == kind) and (d2 == "#" or d2 == kind)
+    var horiz_wall := l == "#" and r == "#"   # стена вдоль Y-оси сетки
+    var vert_wall := u == "#" and d2 == "#"   # стена вдоль X-оси сетки
     if not (horiz_wall or vert_wall):
         check("seed %d: дверь %s (%d,%d) не в сплошной стене [%s %s %s %s]"
             % [sd, kind, t.x, t.y, l, r, u, d2], false)
@@ -127,6 +130,40 @@ func check_door(grid: Array, sd: int, kind: String, t: Vector2i,
     check("seed %d: за дверью %s (%d,%d) слишком мало (%d клеток)"
         % [sd, kind, t.x, t.y, inner_count], inner_count >= 4)
 
+## ШАГ 57: ПРОЁМ — ПАРА клеток кольца, иначе герой (круг r=5) не пролезает:
+## свободный ромб одной клетки 16x8 имеет вписанный радиус 3.58 px. Партнёр
+## остаётся в сетке стеной «#» (открывается вместе с дверью), стоит на той же
+## стороне кольца, а его наружная клетка — коридор, достижимый от спавна.
+func check_gate(grid: Array, sd: int, gate: Dictionary, room: Rect2i,
+        reach_open: Dictionary, all_rooms: Array) -> void:
+    var tiles: Array = gate.get("tiles", [])
+    check("seed %d: дверной проём из %d клеток (нужно 2)"
+        % [sd, tiles.size()], tiles.size() == 2)
+    if tiles.size() != 2:
+        return
+    var a: Vector2i = tiles[0]
+    var b: Vector2i = tiles[1]
+    check("seed %d: клетки проёма (%d,%d)/(%d,%d) не соседние"
+        % [sd, a.x, a.y, b.x, b.y],
+        absi(a.x - b.x) + absi(a.y - b.y) == 1)
+    check("seed %d: парная клетка проёма (%d,%d) не стена «#»"
+        % [sd, b.x, b.y], String(grid[b.y][b.x]) == "#")
+    var n := DungeonBestiary._ring_normal(a, room)
+    check("seed %d: парная клетка (%d,%d) на другой стороне кольца"
+        % [sd, b.x, b.y], DungeonBestiary._ring_normal(b, room) == n)
+    var out2: Vector2i = b - n
+    check("seed %d: у парной клетки (%d,%d) нет пола наружу"
+        % [sd, b.x, b.y], DungeonBestiary._open_floor(grid, out2))
+    var in_room := false
+    for r_v in all_rooms:
+        if (r_v as Rect2i).has_point(out2):
+            in_room = true
+            break
+    check("seed %d: парная клетка (%d,%d) наружу — не коридор"
+        % [sd, b.x, b.y], not in_room)
+    check("seed %d: парная клетка (%d,%d) наружу — в никуда"
+        % [sd, b.x, b.y], reach_open.has(out2))
+
 func _ready() -> void:
     print("=== DOOR TEST (Шаг 52: двери только коридор<->закрытая комната) ===")
     for s in range(1, N_SEEDS + 1):
@@ -166,6 +203,16 @@ func _ready() -> void:
             else:
                 check("seed %d: дверь D (%d,%d) без комнаты" % [sd, t.x, t.y],
                     false)
+
+        # ШАГ 57: каждый проём — ПАРА клеток (шире героя)
+        for gate_v in lvl.get("door_gates", []):
+            var gate: Dictionary = gate_v
+            var g_tiles: Array = gate.get("tiles", [])
+            if g_tiles.is_empty():
+                continue
+            var g_t: Vector2i = g_tiles[0]
+            if room_of.has(g_t):
+                check_gate(grid, sd, gate, room_of[g_t], reach_open, all_rooms)
 
         # 5) путь к лестнице вниз жив (сквозь открытые «d», вход — сосед
         # лестницы: сама «>» твёрдая)

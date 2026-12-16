@@ -36,8 +36,8 @@ func _ready() -> void:
     Saves.wipe_all_slots()
 
     # ================== звук шага 21 ==================
-    check("Sfx: 22 эффекта, есть roar/slam и боевые crit/dash",
-        Sfx.SOUNDS.size() == 22 and Sfx.SOUNDS.has("roar")
+    check("Sfx: 23 эффекта, есть roar/slam, боевые crit/dash и step (55)",
+        Sfx.SOUNDS.size() == 23 and Sfx.SOUNDS.has("roar")
         and Sfx.SOUNDS.has("crit") and Sfx.SOUNDS.has("dash")
         and Sfx.SOUNDS.has("slam"))
     check("файл рёва существует",

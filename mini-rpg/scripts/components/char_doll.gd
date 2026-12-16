@@ -46,6 +46,8 @@ var _arch := "humanoid"          # архетип: humanoid/beast/serpent/
 var _anim := "idle"              # idle/walk/attack/cast/hit/die
 var _anim_t := 0.0                # время в состоянии
 var _phase := 0.0                 # фаза цикла ходьбы
+var _prev_phase := 0.0            # шаг 55: прошлая фаза — детект постановки стопы
+var _foot_flag := false           # шаг 55: стопа коснулась пола (опрос сцены)
 var _yaw := 0.0                   # текущий разворот модели
 var _yaw_to := 0.0                # целевой разворот
 var _last_pos := Vector2.INF
@@ -92,10 +94,6 @@ var _arch_params := {}
 
 # ----------------------------------------------------------------вьюпорты
 
-func _level_position() -> Vector2:
-    var parent := get_parent() as Node2D
-    return parent.position if parent != null else position
-
 func _ready() -> void:
     if _stage == null:
         queue_free()
@@ -114,12 +112,13 @@ func _ready() -> void:
         _setup_sprite()
     else:
         _stage.rects_ready.connect(_setup_sprite)
-    _last_pos = _level_position()
+    _last_pos = global_position
     _yaw = 0.0
     _yaw_to = 0.0
 
-## Создать спрайт-окно в слот диорамы. Проецируемая точка Y=0 модели
-## совпадает с Node2D-родителем независимо от масштаба куклы.
+## Создать спрайт-окно в слот диорамы (ноги модели — на нижней кромке
+## региона минус поле тени; позиция компенсирует текущий масштаб куклы,
+## чтобы ноги не «уплывали» у крупнючи боссов).
 func _setup_sprite() -> void:
     if _slot < 0 or _stage == null or not is_instance_valid(_stage):
         return
@@ -134,9 +133,16 @@ func _setup_sprite() -> void:
     # базовый масштаб: кадр листа -> размер модели в текстуре
     var s: float = _visual_frame_h / (MODEL_H * DollStage.PX_PER_UNIT)
     spr.scale = Vector2(s, s)
+    # ноги модели стоят на якоре слота: их текстурная координата известна,
+    # поэтому центр спрайта подбираем так, чтобы СТОПЫ попали на node+3
+    # (как у прежних спрайтов), с компенсацией масштаба куклы
     var feet_tex: float = _stage.slot_feet_y(_slot)
     var feet_local: float = (feet_tex - rect.position.y - rect.size.y * 0.5) * s
-    spr.position = Vector2(0.0, -feet_local / maxf(scale.y, 0.01))
+    # ШАГ 56: стопы — ровно на node+3 (как у прежних спрайтов), с КОРРЕКТНОЙ
+    # компенсацией масштаба куклы: doll.scale * (spr.y + feet_local) = 3.
+    # Прежняя формула (3 - feet_local)/scale делила на масштаб ВСЮ сумму и
+    # опускала ноги на (scale-1)*feet_local (герой 1.3x — на ~7.5 px в пол).
+    spr.position = Vector2(0.0, 3.0 / maxf(scale.y, 0.01) - feet_local)
     add_child(spr)
 
 func _exit_tree() -> void:
@@ -162,20 +168,26 @@ func _process(delta: float) -> void:
     # и старый порог 0.4 px за тик мерцал walk/idle. Порог 40 px/с +
     # гистерезис 0.16 с: остановка удерживается дольше одного тика.
     if _last_pos.is_finite():
-        var step := _level_position() - _last_pos
+        var step := global_position - _last_pos
         var dt := maxf(delta, 1.0 / 240.0)
         var speed := step.length() / dt
         if speed > MOVE_SPEED_MIN:
             _moving_t = MOVE_HOLD
-            _last_pos = _level_position()
+            _last_pos = global_position
             # шаг 41: в режиме прицеливания взгляд держится за курсором —
             # WASD не перебивает направление (герой может идти спиной/боком)
             if not _aiming:
                 _yaw_to = _yaw_for_dir(step)
             _phase += delta * 9.0 * _speed_hint
+            # ШАГ 55: постановка стопы — фаза прошла кратное π (каждый шаг
+            # цикла). Сцена опрашивает take_footstep() и даёт пыль/звук.
+            if floorf(_phase / PI) > floorf(_prev_phase / PI):
+                _foot_flag = true
+            _prev_phase = _phase
         else:
             _moving_t = maxf(0.0, _moving_t - delta)
-            _last_pos = _level_position()
+            _last_pos = global_position
+            _prev_phase = _phase
     else:
         _moving_t = 0.0
     if _moving_t > 0.0:
@@ -191,7 +203,7 @@ func _process(delta: float) -> void:
 
 ## Повернуться лицом к точке мира (атака/каст в цель).
 func face_to(world_point: Vector2) -> void:
-    var dir := world_point - _level_position()
+    var dir := world_point - global_position
     if dir.length() > 4.0:      # мёртвая зона: у самого центра не дёргаемся
         _yaw_to = _yaw_for_dir(dir)
 
@@ -199,6 +211,14 @@ func face_to(world_point: Vector2) -> void:
 func attack() -> void:
     _set_anim("attack")
     _anim_t = 0.0
+
+## Шаг 55: стопа коснулась пола? Опрос со сбросом: true не чаще одного
+## раза на шаг цикла ходьбы. Сцена по флагу даёт пыль из-под ноги
+## и звук шага (только когда модель действительно в движении).
+func take_footstep() -> bool:
+    var was := _foot_flag
+    _foot_flag = false
+    return was
 
 ## Шаг 41: выстрел/бросок снаряда — ВЫБРОС руки с оружием вперёд
 ## (отличается от замаха меча и от каста магии).
@@ -452,7 +472,8 @@ func _pose_humanoid() -> void:
     match _anim:
         "idle":
             var s := sin(t * 2.1)
-            root.position.y = 0.0
+            root.position.y = absf(sin(t * 1.05)) * 0.015
+            root.rotation.z = 0.0   # шаг 55: крен ходьбы сбрасывается в покое
             if arm_l != null:
                 # шаг 48: двуручное оружие — левая рука «держит рукоять»:
                 # амплитуды гасим, локоть чуть внутрь к оружию
@@ -466,7 +487,12 @@ func _pose_humanoid() -> void:
                 torso.rotation.x = sin(t * 1.05) * 0.02
         "walk":
             var ph := _phase
-            root.position.y = absf(sin(ph)) * 0.03
+            # ШАГ 55: боб ходьбы УДВОЕН (0.03 -> 0.07): корпус поднимается
+            # в фазе переноса ноги и опускается на «постановку стопы»
+            # (фаза кратна π) — шаг читается как контакт с полом, а не
+            # скольжение в воздухе. Плюс лёгкий крен корпуса в такт.
+            root.position.y = absf(sin(ph)) * 0.07
+            root.rotation.z = sin(ph * 2.0) * 0.02
             if leg_l != null:
                 leg_l.rotation.x = sin(ph) * 0.55
             if leg_r != null:
@@ -564,7 +590,9 @@ func _pose_beast() -> void:
             _wiggle_legs(t * 2.0, 0.12)
         "walk":
             var ph := _phase
-            root.position.y = absf(sin(ph * 1.5)) * 0.02
+            # ШАГ 55: боб зверя усилен (0.02 -> 0.045) — лапы вдавливаются
+            # в пол на постановке, корпус пружинит на переносе.
+            root.position.y = absf(sin(ph * 1.5)) * 0.045
             root.rotation.z = sin(ph * 0.75) * 0.03
             for i in range(legs.size()):
                 var l: Node3D = legs[i]
@@ -728,8 +756,8 @@ func _build_model(sheet: String, frame_w: float, frame_h: float) -> void:
         _attach_garment(_parts["torso"], _garment_kind,
                 _garment_main, _garment_trim)
 
-## Опора humanoid: ступни заканчиваются на Y=0, бёдра — на Y=0.60.
-## Рост верхней части зависит от головного убора и снаряжения.
+## Пропорции (в юнитах, рост модели ~MODEL_H):
+##   hips 0.42 | торс 0.55 | голова 0.33 в диаметре
 func _build_humanoid(p: Dictionary) -> void:
     var skin: Color = p.get("skin", Color(0.78, 0.62, 0.52))
     var cloth: Color = p.get("cloth", Color(0.45, 0.45, 0.5))
@@ -739,7 +767,7 @@ func _build_humanoid(p: Dictionary) -> void:
     var root := _model
     var hips := Node3D.new()
     hips.name = "Hips"
-    hips.position = Vector3(0.0, 0.60, 0.0)
+    hips.position = Vector3(0.0, 0.55, 0.0)
     root.add_child(hips)
     _parts["hips"] = hips
 
@@ -1479,7 +1507,7 @@ func _build_beast(p: Dictionary) -> void:
     for side in [-1.0, 1.0]:
         for i in range(3):
             var leg := Node3D.new()
-            leg.position = Vector3(side * 0.28, 0.23,
+            leg.position = Vector3(side * 0.28, 0.18,
                     -0.22 + 0.2 * i)
             root.add_child(leg)
             var seg := _prim_capsule(0.03, 0.2, _mat(
@@ -1501,7 +1529,7 @@ func _build_serpent(p: Dictionary) -> void:
         var r := 0.11 - 0.01 * float(i)
         var s := _prim_sphere(r, _mat(skin if i % 2 == 0
                 else dark(skin, 0.8)))
-        s.position = Vector3(0.0, maxf(r, 0.1 + 0.015 * sin(float(i)) * 0.5),
+        s.position = Vector3(0.0, 0.1 + 0.015 * sin(float(i)) * 0.5,
                 -0.14 * float(i))
         root.add_child(s)
         segs.append(s)

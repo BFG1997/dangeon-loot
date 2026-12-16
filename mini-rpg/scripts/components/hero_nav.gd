@@ -25,8 +25,8 @@
 ## ШАГ 46 — гибрид: WASD и мышь работают ОДНОВРЕМЕННО, без переключения
 ## режимов; приоритет у последнего осмысленного действия игрока:
 ##   - нажатие WASD/джойстика немедленно снимает маршрут мыши и погоню;
-##   - пока WASD удерживается — рулит WASD (направления в стабильных
-##     координатах фиксированного ракурса: W всегда «вверх по экрану»);
+##   - пока WASD удерживается — рулит WASD (направления ОТНОСИТЕЛЬНО
+##     КАМЕРЫ: W всегда «вверх по экрану», пересчёт каждый кадр);
 ##   - явный клик ЛКМ отбирает управление у WASD до следующего изменения
 ##     ручного ввода (новое нажатие или заметный поворот направления);
 ##   - отпускание WASD при удерживаемой ЛКМ на полу возобновляет
@@ -42,14 +42,13 @@
 class_name HeroNav
 extends RefCounted
 
-const CLICK_KEEP_MS := 180   # столько мс нажатие считается «кликом», не удержанием
+const CLICK_KEEP_MS := 220   # столько мс нажатие считается «кликом», не удержанием
 const HOLD_TICK := 0.12      # обновление цели при удержании — не чаще, сек
 const HOLD_DIST := 12.0      # курсор сместился от цели сильнее — обновить цель, px
 const CHASE_TICK := 0.35     # пересчёт пути до движущегося врага, сек
 const CHASE_SLIP := 20.0     # враг ушёл от цели пути сильнее — пересчитать, px
 const USE_R := 24.0          # дистанция взаимодействия (как у клавиши E), px
 const HERO_R := 5.0          # радиус корпуса героя (коллайдер), px
-const HERO_BODY_OFF := Vector2.ZERO  # коллайдер и origin совпадают с точкой ног
 const STUCK_TICK := 0.5      # проверка «не застряли ли», сек
 const STUCK_MIN_MOVE := 1.2  # меньше такого пути за тик при живой команде — пересчёт
 const STUCK_CANCEL_TICKS := 4  # столько тиков без движения в «move» — отмена
@@ -63,9 +62,6 @@ const WASD_RETAKE_RAD := 0.39  # шаг 46: ~22.5° — заметная сме�
 const JOY_DEAD := 0.15        # шаг 46: порог отклонения тач-джойстика (как в сцене)
 
 # -------------------------------------------------- A* героя (двухуровневый)
-
-static func hero_clear(host, pos: Vector2) -> bool:
-        return FoeNav.clear_at(host, pos + HERO_BODY_OFF, HERO_R + 0.5)
 
 ## Свой A* для ГЕРОЯ: та же сетка, что у врагов, но с ВЕСОМ клеток —
 ## «тесные» (корпус r5 у центра клетки не помещается: стены-соседи
@@ -85,36 +81,29 @@ static func build(host) -> void:
                         if not FoeNav.walkable(host, t):
                                 continue
                         var center: Vector2 = FoeNav.tile_center(host, t)
-                        if not hero_clear(host, center):
-                                continue
                         astar.add_point(FoeNav._id(t, w), center)
                         var tight: bool = dungeon_map \
-                                        and not FoeNav.clear_at(host, center, HERO_R + 2.0)
+                                        and not FoeNav.clear_at(host, center, HERO_R)
                         astar.set_point_weight_scale(FoeNav._id(t, w),
                                 TIGHT_COST if tight else 1.0)
         for y in range(h):
                 for x in range(w):
                         var here := Vector2i(x, y)
-                        var here_id := FoeNav._id(here, w)
-                        if not astar.has_point(here_id):
+                        if not FoeNav.walkable(host, here):
                                 continue
                         for off: Vector2i in [Vector2i(1, 0), Vector2i(0, 1)]:
                                 var n: Vector2i = here + off
-                                var nid := FoeNav._id(n, w)
-                                if astar.has_point(nid) and hero_clear(host,
-                                                FoeNav.tile_center(host, here).lerp(
-                                                FoeNav.tile_center(host, n), 0.5)):
-                                        astar.connect_points(here_id, nid, true)
+                                if FoeNav.walkable(host, n):
+                                        astar.connect_points(FoeNav._id(here, w),
+                                                FoeNav._id(n, w), true)
                         # диагональ без среза угла: оба ортогональных соседа проходимы
                         for off: Vector2i in [Vector2i(1, 1), Vector2i(1, -1)]:
                                 var dd: Vector2i = here + off
-                                var did := FoeNav._id(dd, w)
-                                if astar.has_point(did) \
-                                                and astar.has_point(FoeNav._id(Vector2i(here.x, dd.y), w)) \
-                                                and astar.has_point(FoeNav._id(Vector2i(dd.x, here.y), w)) \
-                                                and hero_clear(host, FoeNav.tile_center(host, here).lerp(
-                                                FoeNav.tile_center(host, dd), 0.5)):
-                                        astar.connect_points(here_id, did, true)
+                                if FoeNav.walkable(host, dd) \
+                                                and FoeNav.walkable(host, Vector2i(here.x, dd.y)) \
+                                                and FoeNav.walkable(host, Vector2i(dd.x, here.y)):
+                                        astar.connect_points(FoeNav._id(here, w),
+                                                FoeNav._id(dd, w), true)
         host.set("_hero_astar", astar)
 
 ## Путь по графу ГЕРОЯ (весённый A*; геометрия проходов — как у врагов).
@@ -127,8 +116,8 @@ static func find_path(host, from: Vector2, to: Vector2) -> Array:
                 if astar == null:
                         return []
         var w: int = host.get("_nav_w")
-        var start := _nearest_hero_cell(host, FoeNav.tile_of(host, from))
-        var goal := _nearest_hero_cell(host, FoeNav.tile_of(host, to))
+        var start := FoeNav.nearest_walkable(host, FoeNav.tile_of(host, from))
+        var goal := FoeNav.nearest_walkable(host, FoeNav.tile_of(host, to))
         if start.x < 0 or goal.x < 0:
                 return []
         var ids := astar.get_id_path(FoeNav._id(start, w), FoeNav._id(goal, w))
@@ -139,21 +128,6 @@ static func find_path(host, from: Vector2, to: Vector2) -> Array:
                 path.append(FoeNav.tile_center(host, FoeNav._tid(int(i), w)))
         path.append(to)
         return path
-
-static func _nearest_hero_cell(host, tile: Vector2i) -> Vector2i:
-        var astar: AStar2D = host.get("_hero_astar")
-        if astar == null:
-                return Vector2i(-1, -1)
-        var w: int = host.get("_nav_w")
-        for r in range(0, 6):
-                for dy in range(-r, r + 1):
-                        for dx in range(-r, r + 1):
-                                if r > 0 and absi(dx) != r and absi(dy) != r:
-                                        continue
-                                var t := tile + Vector2i(dx, dy)
-                                if astar.has_point(FoeNav._id(t, w)):
-                                        return t
-        return Vector2i(-1, -1)
 
 ## Снять команду мыши, СОХРАВИВ флаг удержания ЛКМ (шаг 46: WASD отбирает
 ## управление, но физически зажатая кнопка продолжает учитываться — при
@@ -400,8 +374,9 @@ static func _wasd_release(host) -> void:
                 return
         cmd_ground(host, m, false)
 
-## Направление бега в МИРЕ: стабильные оси фиксированного ракурса —
-## W всегда «вверх по экрану», без зависимости от FPS/разрешения.
+## Направление бега в МИРЕ: экранные оси против поворота камеры —
+## W всегда «вверх по экрану»; при орбите курс меняется предсказуемо,
+## пересчёт каждый кадр (зависимости от FPS/разрешения нет).
 static func _wasd_dir(host, wv: Vector2) -> Vector2:
         return host._screen_dir_to_world(wv.limit_length(1.0))
 
@@ -441,18 +416,12 @@ static func _steer_move(host, delta: float) -> Vector2:
 ## Дедлайн путевой точки (только «move»): точка у фасада, тело прижато
 ## радиально — ползём 0.006 px/кадр. Полсекунды без достижения — точка
 ## снимается, следующая ведёт под другим углом (тангенциальный съезд).
-## Финальная точка дедлайна не имеет: дистанция команды может быть любой.
+## Финальная точка: снятие = приехали с допуском (маленький стоп-допуск).
 static func _wp_deadline(host, delta: float) -> void:
         var path: Array = host._cmd_path
         if path.is_empty():
                 host._cmd_wp_t = 0.0
                 host._cmd_wp_last = Vector2.INF
-                return
-        if path.size() == 1:
-                # Финальная точка не имеет времени на «прибытие»: расстояние
-                # может быть любым. Застревание обрабатывает _reset_stuck.
-                host._cmd_wp_last = path[0]
-                host._cmd_wp_t = 0.0
                 return
         var wp0: Vector2 = path[0]
         if wp0 != host._cmd_wp_last:
@@ -466,18 +435,21 @@ static func _wp_deadline(host, delta: float) -> void:
                 host._cmd_wp_last = Vector2.INF if path.is_empty() else path[0]
 
 ## Удержание ЛКМ: курсор ведёт героя. Обновление цели — только при
-## смещении курсора от последней цели больше HOLD_DIST и не чаще HOLD_TICK.
+## смещении курсора от последней цели больше HOLD_DIST и не чаще
+## HOLD_TICK; при вращении камеры (средняя кнопка) цель не дёргается.
 static func _hold_follow(host, delta: float) -> void:
         host._cmd_hold_t = float(host._cmd_hold_t) - delta
         if host._cmd_hold_t > 0.0:
                 return
         host._cmd_hold_t = HOLD_TICK
+        var cam_drag: Variant = host.get("_cam_drag")
+        if cam_drag is bool and bool(cam_drag):
+                return   # камеру крутят — точка назначения не меняется
         var m: Vector2 = host._mouse_world()
         if not m.is_finite():
                 return
         if not host._cmd_goal.is_finite() or m.distance_to(host._cmd_goal) > HOLD_DIST:
-                if not cmd_ground(host, m, false):
-                        reset(host)
+                cmd_ground(host, m, false)
 
 static func _steer_foe(host, delta: float) -> Vector2:
         var foe: Dictionary = host._cmd_foe
@@ -551,10 +523,6 @@ static func _follow(host) -> Vector2:
         if path.is_empty():
                 return Vector2.ZERO
         var pos: Vector2 = host.player.position
-        # Безопасный lookahead: не возвращаемся к центру клетки, если
-        # следующая точка достижима прямым физически чистым отрезком.
-        while path.size() > 1 and _line_clear_body(host, pos, path[1]):
-                path.remove_at(0)
         var wp: Vector2 = path[0]
         var to := wp - pos
         var guard := 0
@@ -568,14 +536,6 @@ static func _follow(host) -> Vector2:
         if to.length() < 0.001:
                 return Vector2.ZERO
         return to.normalized()
-
-static func _line_clear_body(host, from: Vector2, to: Vector2) -> bool:
-        var distance := from.distance_to(to)
-        var steps := maxi(1, int(ceil(distance / 2.0)))
-        for i in range(1, steps + 1):
-                if not hero_clear(host, from.lerp(to, float(i) / steps)):
-                        return false
-        return true
 
 ## Контроль застревания: при живой команде и почти нулевом продвижении
 ## путь пересчитывается (обход), без телепортов.
@@ -626,7 +586,7 @@ static func return_zero_if_dead(host, dir: Vector2) -> Vector2:
 ## Путь до точки; точка на стене/в пустоте — ближайшая ДОСТИЖИМАЯ клетка
 ## (спираль 1..5 вокруг точки). Пустой путь — ехать некуда.
 static func _reachable_path(host, from: Vector2, to: Vector2) -> Array:
-        if to.is_finite() and hero_clear(host, to):
+        if to.is_finite() and FoeNav.clear_at(host, to, HERO_R):
                 var direct := find_path(host, from, to)
                 if not direct.is_empty():
                         return direct
@@ -640,7 +600,7 @@ static func _reachable_path(host, from: Vector2, to: Vector2) -> Array:
                                 if not FoeNav.walkable(host, t):
                                         continue
                                 var c := FoeNav.tile_center(host, t)
-                                if not hero_clear(host, c):
+                                if not FoeNav.clear_at(host, c, HERO_R):
                                         continue
                                 var p := find_path(host, from, c)
                                 if not p.is_empty():

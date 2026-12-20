@@ -40,7 +40,9 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
         if spr == null:
                 var legacy := AnimatedSprite2D.new()
                 legacy.sprite_frames = d._make_frames(load(String(def["sheet"])))
-                legacy.position = Vector2(0, -d.CHAR_H / 2.0 + 3.0)
+                # ШАГ 58 (work4-конвенция): низ кадра — на Node2D-origin
+                # (ступни на нуле ноды; раньше +3 «втапливал» кадр в пол)
+                legacy.position = Vector2(0, -d.CHAR_H / 2.0)
                 # шаг 19: враги чуть крупнее, элита — заметно крупнее
                 legacy.scale = Vector2(d.ELITE_SIZE_MULT, d.ELITE_SIZE_MULT) if elite \
                         else Vector2(d.FOE_SIZE_MULT, d.FOE_SIZE_MULT)
@@ -79,6 +81,8 @@ static func spawn_foe(d, def: Dictionary, tile: Vector2i,
                 "sight_t": randf_range(0.0, 0.12), "sight_stagger": 0.0,
                 "sees_now": false, "seen_pos": pos, "lost_at": 0,
                 "path": [], "path_t": 0.0, "path_goal": Vector2.INF,
+                "no_path_t": 0.0, "nudge_t": 0.0, "nudge_dir": Vector2(0, 1),
+                "recover_t": 0.0,
                 "check_t": 0.5, "check_pos": pos, "stuck_streak": 0,
                 # шаг 42: последняя подтверждённая позиция пола (fail-safe)
                 "last_good": pos}
@@ -110,7 +114,8 @@ static func spawn_boss(d, tile: Vector2i) -> void:
                 var legacy := AnimatedSprite2D.new()
                 legacy.sprite_frames = d._make_frames(load(String(def["sheet"])),
                         d.CHAR_W * s, d.CHAR_H * s)
-                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0 + 3.0)
+                # ШАГ 58 (work4): ступни — на origin ноды (без +3)
+                legacy.position = Vector2(0, -(d.CHAR_H * s) / 2.0)
                 legacy.scale = Vector2(d.BOSS_SIZE_MULT, d.BOSS_SIZE_MULT)   # шаг 19
                 legacy.play("idle_down")
                 spr = legacy
@@ -425,15 +430,29 @@ static func _return_home(d, foe: Dictionary, delta: float, speed_mult: float) ->
 ## Движение врага к цели ПО ПУТИ A* (шаг 39): FoeNav строит маршрут по
 ## сетке тайлов, враг обходит стены и углы. Пути нет (цель недостижима) —
 ## враг не скребётся об камень, а стоит/ждёт. Путь пересчитывается по
-## таймеру REPATH_TICK и при уходе цели. Застревание (позиция почти не
-## меняется при попытке идти) — пересчёт пути; при повторе — возврат в
-## центр собственной клетки. Близкие враги мягко разводятся (пуш вбок).
+## таймеру REPATH_TICK и при уходе цели. ШАГ 58: НЕДОСТИЖИМАЯ цель
+## (пустой путь) перепроверяется раз в FoeNav.NO_PATH_RETRY секунд, а не
+## каждый кадр — A* не дёргается ежекадрово, враг не дрожит у стены.
+## Застревание (позиция почти не меняется при попытке идти) — пересчёт
+## пути; при повторе — короткий шаг ПЕРПЕНДИКУЛЯРНО курсу (выскальзывание
+## из ниш между ромбами, как у союзников); ещё хуже — возврат в центр
+## собственной клетки; после STUCK_GIVE_UP серий без продвижения —
+## восстановление ограничено: пауза recover_t, при потерянной цели —
+## отбой погони (домой). Близкие враги мягко разводятся (пуш вбок).
 static func move_towards(d, foe: Dictionary, goal: Vector2, speed: float,
                 delta: float) -> void:
         var node: Node2D = foe["node"]
         foe["path_t"] = maxf(0.0, float(foe.get("path_t", 0.0)) - delta)
+        foe["no_path_t"] = maxf(0.0, float(foe.get("no_path_t", 0.0)) - delta)
+        # пауза восстановления (после серии неудачных попыток): стоим,
+        # не скребёмся об стену; таймер истёк — навигация возобновится
+        if float(foe.get("recover_t", 0.0)) > 0.0:
+                foe["recover_t"] = float(foe["recover_t"]) - delta
+                return
         var path: Array = foe.get("path", [])
         var path_goal: Vector2 = foe.get("path_goal", Vector2.INF)
+        if path.is_empty() and float(foe["no_path_t"]) > 0.0:
+                return   # недавно проверяли: недостижимо — не ищем каждый кадр
         if path.is_empty() or float(foe["path_t"]) <= 0.0 \
                         or (path_goal.is_finite() and path_goal.distance_to(goal) \
                         > FoeNav.REPATH_SLIP):
@@ -441,8 +460,18 @@ static func move_towards(d, foe: Dictionary, goal: Vector2, speed: float,
                 foe["path"] = path
                 foe["path_goal"] = goal
                 foe["path_t"] = FoeNav.REPATH_TICK
-        if path.is_empty():
-                return   # недостижимо (запертая дверь/за стеной) — стоим
+                if path.is_empty():
+                        foe["no_path_t"] = FoeNav.NO_PATH_RETRY
+                        return   # недостижимо (запертая дверь/за стеной) — стоим
+        # шаг-выскальзывание из ниши: ПЕРПЕНДИКУЛЯРНО курсу на цель,
+        # стороны чередуются — скольжению даётся тангенциальный ход
+        if float(foe.get("nudge_t", 0.0)) > 0.0:
+                foe["nudge_t"] = float(foe["nudge_t"]) - delta
+                var nd: Vector2 = foe.get("nudge_dir", Vector2(0, 1))
+                move_foe(d, node, nd, speed, delta)
+                foe["face_dir"] = nd
+                _stuck_check(d, foe, delta)
+                return
         # лёгкое разведение близких врагов — не слипаемся в одну точку
         var sep := _separation(d, foe)
         var wp: Vector2 = path[0]
@@ -485,11 +514,21 @@ static func _separation(d, foe: Dictionary) -> Vector2:
                         sep -= o / l * (1.0 - l / SEPARATION_DIST)
         return sep
 
-## Контроль застревания (шаг 39): раз в STUCK_CHECK сек; если враг
-## почти не сдвинулся при попытке идти — пересчёт пути, при повторах —
-## возврат в центр своей (проходимой) клетки. Телепорта к игроку нет.
+## Контроль застревания (шаг 39 + ШАГ 58): раз в STUCK_CHECK сек; если
+## враг почти не сдвинулся при попытке идти — пересчёт пути, при второй
+## серии — шаг-выскальзывание ПЕРПЕНДИКУЛЯРНО курсу (стороны чередуются),
+## при третьей — возврат в центр своей (проходимой) клетки — микро-
+## выравнивание в пределах собственной клетки, НЕ телепорт сквозь стену.
+## ШАГ 58: после STUCK_GIVE_UP серий попытки восстановления ОГРАНИЧЕНЫ —
+## пауза recover_t; если цель при этом не видна (погоня по последней
+## известной позиции) — отбой погони: враг успокаивается и идёт домой,
+## а не дёргается у камня бесконечно. Телепорта к игроку нет.
 const STUCK_CHECK := 0.5
 const STUCK_MIN_MOVE := 1.5
+const STUCK_NUDGE_AT := 2      # серия, с которой — шаг вбок
+const STUCK_GIVE_UP := 5       # серия-лимит попыток восстановления
+const STUCK_RECOVER := 1.0     # пауза после исчерпания попыток, сек
+const NUDGE_T := 0.35          # длительность шага-выскальзывания, сек
 
 static func _stuck_check(d, foe: Dictionary, delta: float) -> void:
         var node: Node2D = foe["node"]
@@ -502,15 +541,56 @@ static func _stuck_check(d, foe: Dictionary, delta: float) -> void:
         foe["check_pos"] = node.position
         if moved < STUCK_MIN_MOVE:
                 foe["stuck_streak"] = int(foe.get("stuck_streak", 0)) + 1
+                var streak := int(foe["stuck_streak"])
                 foe["path"] = []          # путь пересчитается на след. тике
                 foe["path_t"] = 0.0
-                if int(foe["stuck_streak"]) >= 3:
+                foe["no_path_t"] = 0.0
+                if streak >= STUCK_GIVE_UP:
+                        # лимит попыток: пауза; слепая погоня — отбой
+                        foe["stuck_streak"] = 0
+                        foe["recover_t"] = STUCK_RECOVER
+                        if not bool(foe.get("sees_now", false)):
+                                foe["aggro"] = false
+                                foe["lost_at"] = 0
+                                foe["path"] = []
+                        return
+                if streak >= STUCK_NUDGE_AT:
+                        # выскальзывание из ниши между ромбами стен
+                        var route: Vector2 = (foe.get("path_goal",
+                                node.position + Vector2(0, 1)) as Vector2) \
+                                - node.position
+                        if route.length() < 1.0:
+                                route = Vector2(0, 1)
+                        foe["nudge_sign"] = -int(foe.get("nudge_sign", 1))
+                        foe["nudge_dir"] = route.normalized().rotated(
+                                PI * 0.5 * float(foe["nudge_sign"]))
+                        foe["nudge_t"] = NUDGE_T
+                if streak >= 3:
+                        # микро-выравнивание в центр СВОЕЙ проходимой клетки
+                        # (в пределах одной клетки — не телепорт сквозь стену);
+                        # счётчик НЕ сбрасываем: до STUCK_GIVE_UP ещё попытки
                         var t := FoeNav.tile_of(d, node.position)
                         if FoeNav.walkable(d, t):
                                 node.position = FoeNav.tile_center(d, t)   # последняя валидная
-                        foe["stuck_streak"] = 0
         else:
                 foe["stuck_streak"] = 0
+
+## ШАГ 58: геометрия проходов изменилась (открылась дверь — FoeNav.open_cell).
+## Враги/союзники и герой НЕ ждут таймеров репаса (REPATH_TICK до 0,45 с,
+## NO_PATH_RETRY до 0,7 с): маршруты сбрасываются — путь ищется сразу.
+static func notify_nav_changed(d) -> void:
+        for foe in d._foes:
+                foe["path"] = []
+                foe["path_t"] = 0.0
+                foe["no_path_t"] = 0.0
+                foe["stuck_streak"] = 0
+                foe["nudge_t"] = 0.0
+        if d.get("_minions") != null:
+                Minions.notify_nav_changed(d)
+        # герой: активная команда мыши пересчитается ближайшим тиком,
+        # форсируем без ожидания CHASE_TICK
+        d.set("_cmd_path", [])
+        d.set("_cmd_foe_t", 0.0)
 
 static func foe_anim(spr, to: Vector2) -> void:
         if absf(to.x) >= absf(to.y):
@@ -956,14 +1036,23 @@ static func update_demon(w, delta: float) -> void:
                 StrikeFx.hit_impact(w, w._world, w.player.position + Vector2(0, -14),
                         Color(0.9, 0.35, 0.3), 10)
 
-## Шаг 39: движение демона мира по пути A*. Демон — NPC, его нет в _foes,
-## поэтому своё сопровождение пути (те же поля записи, что у врагов).
-## Возвращает true, если шаг сделан.
+## Шаг 39 + ШАГ 58: движение демона мира по пути A*. Демон — NPC, его нет
+## в _foes, поэтому своё сопровождение пути (те же поля записи, что у
+## врагов). Возвращает true, если шаг сделан. ШАГ 58: недостижимый герой
+## перепроверяется раз в FoeNav.NO_PATH_RETRY (не каждый кадр); при
+## застревании — пересчёт пути, шаг вбок, микро-выравнивание в центр
+## своей клетки; после серии неудач — пауза (не дёргается у стены).
 static func _move_demon_along_path(w, demon: Dictionary, delta: float) -> bool:
         var node: Node2D = demon["node"]
         demon["path_t"] = maxf(0.0, float(demon.get("path_t", 0.0)) - delta)
+        demon["no_path_t"] = maxf(0.0, float(demon.get("no_path_t", 0.0)) - delta)
+        if float(demon.get("recover_t", 0.0)) > 0.0:
+                demon["recover_t"] = float(demon["recover_t"]) - delta
+                return false
         var path: Array = demon.get("path", [])
         var path_goal: Vector2 = demon.get("path_goal", Vector2.INF)
+        if path.is_empty() and float(demon.get("no_path_t", 0.0)) > 0.0:
+                return false   # недавно проверяли: недостижимо — не ищем каждый кадр
         if path.is_empty() or float(demon["path_t"]) <= 0.0 \
                         or (path_goal.is_finite() and path_goal.distance_to(
                                 w.player.position) > FoeNav.REPATH_SLIP):
@@ -971,8 +1060,15 @@ static func _move_demon_along_path(w, demon: Dictionary, delta: float) -> bool:
                 demon["path"] = path
                 demon["path_goal"] = w.player.position
                 demon["path_t"] = FoeNav.REPATH_TICK
-        if path.is_empty():
-                return false   # героя не достать (за глухой стеной) — стоит
+                if path.is_empty():
+                        demon["no_path_t"] = FoeNav.NO_PATH_RETRY
+                        return false   # героя не достать (за глухой стеной) — стоит
+        # шаг-выскальзывание из ниши (как у врагов/союзников)
+        if float(demon.get("nudge_t", 0.0)) > 0.0:
+                demon["nudge_t"] = float(demon["nudge_t"]) - delta
+                var nd: Vector2 = demon.get("nudge_dir", Vector2(0, 1))
+                return FoeNav.slide_move(w, node, nd, w.DEMON_SPEED * delta) \
+                                != Vector2.ZERO
         var wp: Vector2 = path[0]
         var dirv := wp - node.position
         if dirv.length() < 0.5:
@@ -989,4 +1085,35 @@ static func _move_demon_along_path(w, demon: Dictionary, delta: float) -> bool:
         var moved := FoeNav.slide_move(w, node, dirv, step)
         if node.position.distance_to(wp) <= FoeNav.WAYPOINT_EPS:
                 path.remove_at(0)
+        # ---- контроль застревания (раз в 0,5 с, без агрессии демона) ----
+        demon["check_t"] = maxf(0.0, float(demon.get("check_t", 0.0)) - delta)
+        if float(demon["check_t"]) <= 0.0:
+                demon["check_t"] = 0.5
+                var last_d: Vector2 = demon.get("check_pos", node.position)
+                var moved_d := node.position.distance_to(last_d)
+                demon["check_pos"] = node.position
+                if moved_d < 1.5:
+                        demon["stuck_streak"] = int(demon.get("stuck_streak", 0)) + 1
+                        demon["path"] = []
+                        demon["path_t"] = 0.0
+                        demon["no_path_t"] = 0.0
+                        var streak := int(demon["stuck_streak"])
+                        if streak >= 5:
+                                demon["stuck_streak"] = 0
+                                demon["recover_t"] = 1.0
+                        else:
+                                if streak >= 2:
+                                        var route: Vector2 = w.player.position - node.position
+                                        if route.length() < 1.0:
+                                                route = Vector2(0, 1)
+                                        demon["nudge_sign"] = -int(demon.get("nudge_sign", 1))
+                                        demon["nudge_dir"] = route.normalized().rotated(
+                                                PI * 0.5 * float(demon["nudge_sign"]))
+                                        demon["nudge_t"] = 0.35
+                                if streak >= 3:
+                                        var td := FoeNav.tile_of(w, node.position)
+                                        if FoeNav.walkable(w, td):
+                                                node.position = FoeNav.tile_center(w, td)
+                else:
+                        demon["stuck_streak"] = 0
         return moved != Vector2.ZERO

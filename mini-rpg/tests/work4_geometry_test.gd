@@ -121,14 +121,28 @@ func _ready() -> void:
             check("Спрайт куклы готов для проверки origin", false)
 
     var door: Dictionary = {}
+    var door_off := Vector2.ZERO
+    # ШАГ 59/60: дверь с любым фасадом, у которой на одном из оффсетов
+    # ФАКТИЧЕСКИЙ заслон (механизм cutaway проверяется на реальном
+    # перекрытии; на крупной карте первый ew-фасад часто выходит в
+    # широкий коридор, а геометрия снаружи дверей стала разнообразнее)
     for rec in d._doors:
-        if String(rec.get("orient", "")) == "ew" and not bool(rec["locked"]):
-            door = rec
+        if bool(rec["locked"]):
+            continue
+        for off_v in [Vector2(22, 10), Vector2(-22, -10), Vector2(10, 22),
+                        Vector2(-10, -22), Vector2(22, -6), Vector2(-22, 6),
+                        Vector2(6, 22), Vector2(-6, -22)]:
+            var probe_pos: Vector2 = (rec["pos"] as Vector2) + off_v
+            if not d._occluding_walls(probe_pos, 64.0, 22.0).is_empty():
+                door = rec
+                door_off = off_v
+                break
+        if not door.is_empty():
             break
-    check("Для cutaway найдена дверь EW", not door.is_empty())
+    check("Для cutaway найдена дверь с фактическим заслоном", not door.is_empty())
     if not door.is_empty():
         d._foes.clear()
-        d.player.position = (door["pos"] as Vector2) + Vector2(22, 10)
+        d.player.position = (door["pos"] as Vector2) + door_off
         var expected: Dictionary = d._occluding_walls(d.player.position, 64.0, 22.0)
         d._update_wall_ghosts(true)
         var cut_ok := not expected.is_empty()

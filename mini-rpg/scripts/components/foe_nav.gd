@@ -21,6 +21,14 @@ const DIAG_OK := true          # разрешаем диагонали (с за�
 const WAYPOINT_EPS := 7.0      # «дошёл до путевой точки», px
 const REPATH_TICK := 0.45     # период пересчёта пути врага, сек
 const REPATH_SLIP := 24.0     # цель ушла от цели пути — пересчитать, px
+## ШАГ 58: цель НЕДОСТИЖИМА (за стеной/запертой дверью) — пустой путь
+## перепроверяется не чаще раза в NO_PATH_RETRY секунд, а не каждый кадр:
+## враг не «пилит» A* ежекадрово и не дрожит у препятствия. Открытие
+## двери сбрасывает таймер (notify_nav_changed) — путь ищется сразу.
+const NO_PATH_RETRY := 0.7
+## ШАГ 58: счётчик вызовов find_path — приёмочные тесты проверяют,
+## что недостижимая цель не запускает поиск каждый кадр.
+static var DEBUG_FIND_CALLS := 0
 
 ## Шаг 42: «тело» движущейся точки. Позиция ноды — точка ног; у врага есть
 ## visible-корпус (спрайт/кукла ~11 px в ширину), поэтому центр не должен
@@ -33,17 +41,27 @@ const BODY_R := 3.0
 ## тонкую стену — точка всегда проверяется каждые SUBSTEP пикселей пути.
 const SUBSTEP := 3.0
 
-## Шаг 42: точка «свободна телом» — центр и восемь точек круга радиуса r
-## лежат на проходимых клетках (не только центр, как раньше).
+## ШАГ 58: точка «свободна телом» — центр и восемь точек круга радиуса r
+## лежат на проходимых клетках (не только центр, как раньше). Клетка с
+## ТВЁРДЫМ реквизитом (бочка/ящик/кристалл: StaticBody2D на сцене) для
+## тела закрыта так же, как стена — враг не стоит внутри бочки.
 static func clear_at(host, pos: Vector2, r: float = BODY_R) -> bool:
-    if host._tile_is_solid(pos):
+    if host._tile_is_solid(pos) or _prop_solid(host, pos):
         return false
     for off in [Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r),
             Vector2(r * 0.7, r * 0.7), Vector2(-r * 0.7, r * 0.7),
             Vector2(r * 0.7, -r * 0.7), Vector2(-r * 0.7, -r * 0.7)]:
-        if host._tile_is_solid(pos + off):
+        if host._tile_is_solid(pos + off) or _prop_solid(host, pos + off):
             return false
     return true
+
+## ШАГ 58: клетка занята твёрдым реквизитом (только данж; в мире-хабе
+## словаря _prop_cells нет — get() вернёт null, метод честно скажет «нет»).
+static func _prop_solid(host, pos: Vector2) -> bool:
+    var props: Variant = host.get("_prop_cells")
+    if props == null or (props as Dictionary).is_empty():
+        return false
+    return (props as Dictionary).has(tile_of(host, pos))
 
 ## Шаг 42: движение СО СКОЛЬЖЕНИЕМ ВОЛЬ СТЕН и подвыборкой пути.
 ## Ось X и ось Y шагают отдельно (как раньше), но каждая — порциями
@@ -106,15 +124,25 @@ static func tile_center(host, t: Vector2i) -> Vector2:
     return Vector2(float(t.x * 16 + 8), float(t.y * 16 + 8))
 
 ## Проходима ли клетка (та же геометрия, что у _tile_is_solid).
-static func walkable(host, t: Vector2i) -> bool:
+## ШАГ 58: props_block — клетка с твёрдым реквизитом (бочка/ящик/
+## кристалл/жаровня/трон: у них на сцене StaticBody2D) для навигации
+## закрыта, как стена. Сундуки ПРОХОДИМЫ по дизайну (шаг 35) и не
+## попадают в _prop_cells. Связность гарантирована отдельно:
+## props_connectivity_ok() при сборке этажа.
+static func walkable(host, t: Vector2i, props_block: bool = true) -> bool:
     if t.x < 0 or t.y < 0:
         return false
     var grid: Variant = host.get("_grid")
     if grid != null and host.get("_dungeon_id") != null:
         if t.y >= DungeonBestiary.MAP_H or t.x >= DungeonBestiary.MAP_W:
             return false
-        return not DungeonBestiary.SOLID.contains(
-            String(grid[t.y][t.x]))
+        if DungeonBestiary.SOLID.contains(String(grid[t.y][t.x])):
+            return false
+        if props_block:
+            var props: Variant = host.get("_prop_cells")
+            if props != null and (props as Dictionary).has(t):
+                return false
+        return true
     if t.y >= WorldMap.MAP_H or t.x >= WorldMap.MAP_W:
         return false
     return not WorldMap.SOLID_TILES.contains(String(WorldMap.MAP[t.y][t.x]))
@@ -160,7 +188,11 @@ static func build(host) -> void:
 ## графах (врагов и героя) БЕЗ полной перестройки уровня. Безопасно
 ## при повторном вызове: точка уже есть — связи не дублируются
 ## (connect_points с bidirectional=true идемпотентен по паре).
-static func open_cell(host, t: Vector2i) -> void:
+## doorway (шаг 54/57): клетка — сам дверной ПРОЁМ: в графе ГЕРОЯ она
+## добавляется как подтверждённый физический проход (вес 1, БЕЗ проверки
+## «тесного тела» — створки уже ушли, герой сюда проходит). Прочие клетки
+## (соседи 3×3 вокруг проёма) добавляются как обычно: с проверкой тесноты.
+static func open_cell(host, t: Vector2i, doorway := false) -> void:
     if not walkable(host, t):
         return
     var w: int = host.get("_nav_w")
@@ -171,7 +203,7 @@ static func open_cell(host, t: Vector2i) -> void:
     var hero: AStar2D = host.get("_hero_astar")
     if hero != null and not hero.has_point(_id(t, w)):
         hero.add_point(_id(t, w), tile_center(host, t))
-        var tight: bool = host.get("_dungeon_id") != null \
+        var tight: bool = not doorway and host.get("_dungeon_id") != null \
                         and not clear_at(host, tile_center(host, t), HeroNav.HERO_R)
         hero.set_point_weight_scale(_id(t, w),
                 HeroNav.TIGHT_COST if tight else 1.0)
@@ -215,9 +247,15 @@ static func nearest_walkable(host, t: Vector2i) -> Vector2i:
     return Vector2i(-1, -1)
 
 ## Путь от from до to ПО СЕТКЕ (обход стен): мировые точки-путепункты.
-## Пустой путь — цели нет (непроходима/недостижима). Последняя точка —
-## сама цель to, чтобы враг дошёл до персонажа, а не до центра клетки.
+## Пустой путь — цели нет (непроходима/недостижима). ШАГ 58: последняя
+## точка — сама цель to — добавляется ТОЛЬКО если её клетка проходима
+## (и не занята реквизитом): раньше точка в стене/на бочке порождала
+## финальный сегмент «в упор к фасаду», и враг дрожал у стены, не
+## дотягиваясь до последнего путепункта. Непроходимая цель — путь
+## честно заканчивается центром ближайшей проходимой клетки
+## (nearest_walkable выше уже это гарантирует).
 static func find_path(host, from: Vector2, to: Vector2) -> Array:
+    DEBUG_FIND_CALLS += 1
     var astar: AStar2D = host.get("_nav_astar")
     if astar == null:
         FoeNav.build(host)
@@ -236,5 +274,78 @@ static func find_path(host, from: Vector2, to: Vector2) -> Array:
     for i in ids:
         var t := _tid(int(i), w)
         path.append(tile_center(host, t))
-    path.append(to)   # доводим до самой цели (герой/враг — не центр клетки)
+    if walkable(host, tile_of(host, to)):
+        path.append(to)   # доводим до самой цели (герой/враг — не центр клетки)
     return path
+
+## ШАГ 58: связность графа с твёрдым реквизитом. Клетки _prop_cells
+## закрываются в навигации ТОЛЬКО если РАЗБИЕНИЕ критических точек не
+## меняется (две BFS-разметки: без реквизита и с ним). Критические —
+## лестницы/выход/спавн/босс/враги/сундуки и ПОЛ ПЕРЕД КАЖДОЙ ДВЕРЬЮ
+## (проём после открытия должен оставаться входом в комнату). Тупиковая
+## ниша без важных точек может потерять проходимость — это допустимо;
+## если бочка перегораживает настоящий проход — весь этаж живёт без
+## учёта реквизита (как до шага 58), достижимость важнее.
+static func props_connectivity_ok(host, critical: Array = []) -> bool:
+    var props: Variant = host.get("_prop_cells")
+    if props == null or (props as Dictionary).is_empty():
+        return true
+    var grid: Variant = host.get("_grid")
+    if grid == null:
+        return true
+    var w: int = DungeonBestiary.MAP_W
+    var h: int = DungeonBestiary.MAP_H
+    if host.get("_dungeon_id") == null:
+        return true   # мир-хаб: реквизита нет
+    var comp0 := _floor_labels(host, grid, w, h, false)
+    var comp1 := _floor_labels(host, grid, w, h, true)
+    # разбиение критических точек: точки одной компоненты без пропсов
+    # обязаны оставаться в одной компоненте с пропсами (и быть проходимы)
+    var group := {}
+    for c in critical:
+        var t: Vector2i = c
+        if not comp0.has(t):
+            continue   # не пол (дверь/стена): её соседи уже в списке
+        if not comp1.has(t):
+            return false   # критическая клетка заперта реквизитом
+        var c0: int = comp0[t]
+        if group.has(c0):
+            if int(group[c0]) != int(comp1[t]):
+                return false   # разрезали один район на два
+        else:
+            group[c0] = comp1[t]
+    return true
+
+## Разметка связных компонент пола: Vector2i -> номер компоненты
+## (4-соседство + диагонали без среза угла, как в A*).
+static func _floor_labels(host, grid, w: int, h: int,
+        with_props: bool) -> Dictionary:
+    var seen := {}
+    var comps := 0
+    var stack: Array[Vector2i] = []
+    for y in range(h):
+        for x in range(w):
+            var t0 := Vector2i(x, y)
+            if seen.has(t0) or not walkable(host, t0, with_props):
+                continue
+            comps += 1
+            stack.clear()
+            stack.append(t0)
+            seen[t0] = comps
+            while not stack.is_empty():
+                var t: Vector2i = stack.pop_back()
+                for off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1),
+                        Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1),
+                        Vector2i(-1, 1), Vector2i(-1, -1)]:
+                    var n: Vector2i = t + off
+                    if n.x < 0 or n.y < 0 or n.x >= w or n.y >= h \
+                                    or seen.has(n):
+                        continue
+                    if off.x != 0 and off.y != 0 \
+                                    and not (walkable(host, Vector2i(t.x + off.x, t.y), with_props) \
+                                    and walkable(host, Vector2i(t.x, t.y + off.y), with_props)):
+                        continue   # диагональ без среза угла
+                    if walkable(host, n, with_props):
+                        seen[n] = comps
+                        stack.append(n)
+    return seen

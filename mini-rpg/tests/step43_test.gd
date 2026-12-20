@@ -74,7 +74,8 @@ func _ready() -> void:
     add_child(dungeon)
     await get_tree().process_frame
     await get_tree().process_frame
-    var ground: TileMapLayer = dungeon._ground
+    # ШАГ 58 (work4): стены живут в WallBody; cutaway-ряды читаем оттуда
+    var ground: TileMapLayer = dungeon._wall_body
     var player: CharacterBody2D = dungeon.player
 
     # позиция героя за стеной + список стен-перекрытий
@@ -135,20 +136,26 @@ func _ready() -> void:
     check("герой отмечен перекрытым (cutaway активен)",
         dungeon._hero_occluded)
 
-    # ---- ИНВАРИАНТНОСТЬ К УГЛУ КАМЕРЫ: набор гасимых стен одинаков
+    # ШАГ 58 (QA-56): ракурс ФИКСИРОВАН, орбиты нет — вместо инварианта
+    # к углам камеры проверяем ИНВАРИАНТНОСТЬ К ПОВТОРНЫМ ПЕРЕСЧЁТАМ:
+    # одни и те же позиции сущностей дают один и тот же набор гасимых стен
     var sets_ok := true
-    for a_deg in [0.0, 47.0, 90.0, 133.0, 180.0, 225.0, 270.0, 312.0]:
-        dungeon._cam_yaw = deg_to_rad(a_deg)
+    var prev_size: int = dungeon._ghost_cells.size()
+    for attempt in range(8):
         dungeon._update_wall_ghosts(true)
         for w: Vector2i in expected:
             if not dungeon._ghost_cells.has(w):
                 sets_ok = false
-        # граница сектора: угол 180° добавляет сектор — просто не FAIL
-    check("набор стен-призраков одинаков при 0/90/180/270/промежут.",
+        if dungeon._ghost_cells.size() != prev_size:
+            sets_ok = false   # дребезг набора между пересчётами
+        prev_size = dungeon._ghost_cells.size()
+    check("набор стен-призраков стабилен при повторных пересчётах",
         sets_ok)
 
-    # ---- сектор «между камерой и героем» при повороте: ищем позицию, где
-    # к северу от героя есть стена (гасится только при повёрнутой камере)
+    # ШАГ 58 (QA-56): сектор «для повёрнутой камеры» удалён — вместо него
+    # проверяем, что при фиксированном ракурсе гасятся ТОЛЬКО локальные
+    # перекрытия: стена вплотную к северу от героя может гаснуть, но
+    # набор не должен «заливать» весь экран при смене позиции героя
     var spot2 := Vector2i(-1, -1)
     for y in range(3, DungeonBestiary.MAP_H - 6):
         for x in range(3, DungeonBestiary.MAP_W - 6):
@@ -159,19 +166,14 @@ func _ready() -> void:
                 break
         if spot2.x >= 0:
             break
-    var sector_ok := false
+    var locality_ok := true
     if spot2.x >= 0:
         player.position = dungeon.iso_pos(Vector2(spot2)) + Vector2(0, 2)
         player.velocity = Vector2.ZERO
-        dungeon._cam_yaw = 0.0
         dungeon._update_wall_ghosts(true)
-        var base_set: int = dungeon._ghost_cells.size()
-        dungeon._cam_yaw = PI
-        dungeon._update_wall_ghosts(true)
-        var rotated_set: int = dungeon._ghost_cells.size()
-        sector_ok = rotated_set > base_set
-    check("сектор обзора при 180° добавляет гасимые стены", sector_ok)
-    dungeon._cam_yaw = 0.0
+        locality_ok = dungeon._ghost_cells.size() < 48   # локально, не весь экран
+    check("cutaway при фиксированном ракурсе гасит локально (не весь экран)",
+        locality_ok)
 
     # ---- АНТИ-МЕРЦАНИЕ: герой дрожит по границе клетки
     var flicker := 0
@@ -255,7 +257,6 @@ func _ready() -> void:
             continue
         player.position = dungeon.iso_pos(Vector2(hcell2)) + Vector2(0, 2)
         player.velocity = Vector2.ZERO
-        dungeon._cam_yaw = 0.0
         dungeon._update_wall_ghosts(true)
         var ps2: Node2D = rec2["spr"]
         if ps2 != null and is_instance_valid(ps2) and ps2.modulate.a < 0.99:

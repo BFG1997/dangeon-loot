@@ -414,8 +414,13 @@ func get_hud_hint(has_magic: bool, ability_q: String = "",
     var dash_note := "%s — %s" % [get_binding_text(&"dash", true), dash_title]
     var kind := String(Game.ability_info("dash").get("kind", "dash"))
     # шаг 31: фазовый рывок некроманта тоже перемещение — двойной тап работает
-    if kind == "dash" or kind == "blink" or kind == "phase_dash":
+    if kind == "blink" or kind == "phase_dash":
         dash_note += " · двойной тап направления — тоже"
+    # ШАГ 61: воин/варвар/бомж — двойной тап направления это ПЕРЕКАТ
+    # (у воина рывок остаётся на пробеле, у бомжа/варвара их приёмы
+    # на пробеле перекатом не тратятся)
+    if Combat.can_roll():
+        dash_note += " · двойной тап направления — перекат"
     var text := "%s / джойстик — идти · %s — говорить / использовать\n%s — удар · %s — сумка · Shift — бег · %s" % [
         " / ".join(movement), get_binding_text(&"interact", true),
         get_binding_text(&"attack", true), get_binding_text(&"toggle_inventory", true),

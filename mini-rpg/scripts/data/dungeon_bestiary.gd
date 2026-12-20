@@ -293,18 +293,25 @@ const FLOORS := 4
 ## карта»): сетка 160x118 (было 112x84 — x2.0 клеток), комнаты крупнее
 ## (13–26 x 10–17 вместо 10–20 x 8–13), их больше (18–24 вместо 14–18).
 ## Игровой пол растёт с ~4.9k до ~10k клеток — проверяется тестом по seed.
-const MAP_W := 160
-const MAP_H := 118
+## ШАГ 60 (задача «площадь данжа x3»): карта 272x208 — площадь x3.0 к
+## шагу 42 (56576 клеток, игровой пол ~30k). Зоны 7x5, комнат ~50.
+const MAP_W := 272
+const MAP_H := 208
 ## Шаг 34: декор (паутина/кости/кровь/свечение) масштабируется с площадью,
 ## чтобы плотность декора не упала втрое.
 ## Шаг 42: карта вдвое больше по полу — декора x1.7, чтобы крупные
 ## комнаты и коридоры не выглядели пусто (было 3).
-const DECOR_SCALE := 5
+## ШАГ 59: ещё +20% — пол вырос с ~9.3k до ~11.5k клеток (комнаты и
+## коридоры крупнее), плотность декора сохранена.
+## ШАГ 60: пол x3 (~30k клеток) — декора x2.8, плотность прежняя.
+const DECOR_SCALE := 17
 ## Шаг 34: врагов на этаж больше не в 3 раза (иначе мясо), а в ~1.6 —
 ## этажи крупнее, но проходимыми.
 ## Шаг 42: пол этажа вдвое больше — врагов ~1.9x базы (умеренно: плотность
 ## на единицу площади даже чуть ниже прежней, бой не «пустует» в залах).
-const FOE_SCALE := 1.9
+## ШАГ 60: пол x3 — врагов ~4.4x базы (31–57 на этаж): плотность на
+## площадь сопоставима с шагом 42; слотов диорамы хватает (160 кукол).
+const FOE_SCALE := 4.4
 
 ## Тема этажа: тайлы стен/полов из атласа, цвет «воздуха» (CanvasModulate),
 ## плотность декора (паутина/кости/кровь/свечение), пул врагов и их число.
@@ -647,12 +654,13 @@ static func foe_count_for_floor(floor_num: int, dungeon_id: String = "dungeon_1"
 ## Шаг 34: сундуков на этаж больше (карта втрое крупнее): 6–9 рассыпанных,
 ## ещё 2 — в сокровищнице (этажи 1–3) или в зале босса (этаж 4), плюс по
 ## одному в каждой запертой комнате.
-const CHESTS_MIN := 9
-const CHESTS_MAX := 14
+const CHESTS_MIN := 25
+const CHESTS_MAX := 38
 ## Факелов на этаж: по стенам комнат и коридоров (шаг 34: карта втрое
 ## больше — факелов тоже больше; шаг 42: пол вдвое больше — ещё больше).
-const TORCHES_MIN := 34
-const TORCHES_MAX := 46
+## ШАГ 60: пол x3 — факелов x2.8.
+const TORCHES_MIN := 92
+const TORCHES_MAX := 124
 
 ## Символы сетки: "#" — стена (твёрдая), "o" — колонна (твёрдая),
 ## "." — каменный пол, "b" — пол с костями, "w" — паутина, "x" — кровь,
@@ -686,19 +694,19 @@ static func generate_floor(floor_num: int, boss_present: bool,
         grid.append("#".repeat(MAP_W))
 
     # зал босса: большой прямоугольник + прихожая с лестницей наверх;
-    # обычные этажи: 18–24 комнаты (шаг 42: карта 160x118)
+    # обычные этажи: ~50 комнат (ШАГ 60: карта 272x208, зон 7x5)
     var rooms: Array[Rect2i] = []
     var hall := Rect2i(-1, -1, 0, 0)
     var ante := Rect2i(-1, -1, 0, 0)
     if is_boss_floor:
-        # шаг 42: зал и прихожая отскейлены под карту 160x118
-        # (было Rect2i(37, 8, 34, 20) и Rect2i(52, 29, 6, 7) под 112x84)
-        hall = Rect2i(56, 10, 46, 26)
+        # ШАГ 60: зал и прихожая отскейлены под карту 272x208
+        # (было 54x30 и 12x10 — шаг 59), проход — 10 клеток
+        hall = Rect2i(96, 12, 80, 44)
         _carve_rect(grid, hall)
-        ante = Rect2i(74, 39, 8, 9)
+        ante = Rect2i(126, 62, 20, 15)
         _carve_rect(grid, ante)
-        # проход из зала в прихожую шириной 6 (просторный вход)
-        _carve_rect(grid, Rect2i(76, hall.end.y, 6,
+        # проход из зала в прихожую шириной 10 (просторный вход, шаг 60)
+        _carve_rect(grid, Rect2i(131, hall.end.y, 10,
             ante.position.y - hall.end.y))
         rooms.append(hall)
         rooms.append(ante)
@@ -785,6 +793,12 @@ static func generate_floor(floor_num: int, boss_present: bool,
         door_gates.append({"tiles": L["doors"], "locked": true})
     for rec in plain_info:
         door_gates.append({"tiles": rec["doors"], "locked": false})
+
+    # ШАГ 60: одиночные «карманы» — пол, замкнутый четырьмя твёрдыми
+    # клетками (наложение колонн шаблонов/декора) — недостижимы ни при
+    # каких дверях: сундук/хранитель там заперты навсегда. Карман
+    # замуровывается колонной ДО расстановки врагов и наград.
+    _seal_pockets(grid)
 
     # враги: по свободным полам; стартовая комната и прихожая — тихие,
     # сокровищница — территория хранителя, в зале босса — не вплотную
@@ -878,20 +892,32 @@ static func _fill_rect(grid: Array[String], rect: Rect2i, symbol: String) -> voi
 ##    пересекаются ПО ПОСТРОЕНИЮ (поле от края подзоны), джиттер ±3.
 ## 3) КОРИДОРЫ — остовное дерево центров (Прим) плюс 2–4 петли между
 ##    близкими комнатами: связи короткие и системные, без «спагетти».
-const ZONES_X := 4        # зон по X (карта 160 -> зона 39 клеток)
-const ZONES_Y := 3        # зон по Y (карта 118 -> зона 38 клеток)
+const ZONES_X := 7        # зон по X (ШАГ 60: карта 272 -> зона 38 клеток)
+const ZONES_Y := 5        # зон по Y (ШАГ 60: карта 208 -> зона 41 клетка)
 const ROOM_FIT_PAD := 2   # поле помещения от края (под)зоны
 const ROOM_JITTER := 3    # джиттер центра помещения в подзоне
+## ШАГ 59 (задача «просторнее»): в зоне — либо ОДНО полноразмерное
+## помещение (вся зона), либо два половинных. Вероятность полного
+## помещения ZONE_FULL_P; полные зоны дают просторные залы, половинные
+## сохраняют разнообразие планировок (узкие кельи остаются).
+const ZONE_FULL_P := 0.5
+## ШАГ 59: ширина коридоров (было 5 с шага 41) — простор для кайтинга
+## и группового боя, двери-пары по-прежнему шире героя.
+const CORR_W := 7
 
 ## Каталог шаблонов помещений: id + диапазоны размеров (в клетках).
 static func _template_list() -> Array[Dictionary]:
+    ## ШАГ 59: диапазоны укрупнены (было w 18-36 / h 11-17): полные зоны
+    ## получают залы до 38x26, половинные упираются в край подзоны как
+    ## раньше — но минимум тоже подрос. Замер по 90 этажам: средняя
+    ## комната 425 клеток (было 285, +49%), 23x18 против 21x14.
     return [
-        {"id": "colonnade", "w": Vector2i(22, 36), "h": Vector2i(12, 17)},
-        {"id": "cells", "w": Vector2i(18, 24), "h": Vector2i(11, 15)},
-        {"id": "chapel", "w": Vector2i(20, 28), "h": Vector2i(12, 16)},
-        {"id": "library", "w": Vector2i(20, 28), "h": Vector2i(11, 16)},
-        {"id": "cistern", "w": Vector2i(19, 26), "h": Vector2i(12, 16)},
-        {"id": "barracks", "w": Vector2i(22, 32), "h": Vector2i(11, 15)},
+        {"id": "colonnade", "w": Vector2i(24, 38), "h": Vector2i(16, 26)},
+        {"id": "cells", "w": Vector2i(20, 26), "h": Vector2i(14, 21)},
+        {"id": "chapel", "w": Vector2i(22, 30), "h": Vector2i(15, 24)},
+        {"id": "library", "w": Vector2i(22, 30), "h": Vector2i(15, 22)},
+        {"id": "cistern", "w": Vector2i(21, 28), "h": Vector2i(15, 23)},
+        {"id": "barracks", "w": Vector2i(24, 36), "h": Vector2i(15, 24)},
     ]
 
 ## Комнаты этажа: ЗОННАЯ СЕТКА + ШАБЛОНЫ (шаг 54) вместо россыпи
@@ -915,19 +941,26 @@ static func _carve_rooms(grid: Array[String], avoid: Array[Rect2i] = []) \
     for zy in range(ZONES_Y):
         for zx in range(ZONES_X):
             var zone := Rect2i(1 + zx * zw, 1 + zy * zh, zw, zh)
-            # в КАЖДОЙ зоне — два помещения (24 на этаж: площадь пола
-            # держится на уровне шага 42); ось деления зоны чередуется
-            # «шахматкой»: X-половины дают узкие кельи, Y-половины
-            # сохраняют шаблону полный размер — кварталы разносятся
-            var along_x := (zx + zy) % 2 == 0
-            for half in range(2):
-                var sub := zone
-                if along_x:
-                    sub = Rect2i(zone.position.x + half * (zw / 2),
-                        zone.position.y, zw / 2, zh)
-                else:
-                    sub = Rect2i(zone.position.x,
-                        zone.position.y + half * (zh / 2), zw, zh / 2)
+            # ШАГ 59: зона — либо ОДНО полноразмерное помещение (вся
+            # зона: просторный зал), либо ДВА половинных (как в шаге 54 —
+            # узкие кельи и разнообразие планировок остаются). Ось деления
+            # зоны чередуется «шахматкой»: X-половины дают узкие кельи,
+            # Y-половины сохраняют шаблону полный размер.
+            var subs: Array[Rect2i] = []
+            if randf() < ZONE_FULL_P:
+                subs.append(zone)
+            else:
+                var along_x := (zx + zy) % 2 == 0
+                for half in range(2):
+                    var sub := zone
+                    if along_x:
+                        sub = Rect2i(zone.position.x + half * (zw / 2),
+                            zone.position.y, zw / 2, zh)
+                    else:
+                        sub = Rect2i(zone.position.x,
+                            zone.position.y + half * (zh / 2), zw, zh / 2)
+                    subs.append(sub)
+            for sub in subs:
                 var busy := false
                 for av in avoid:
                     if (sub as Rect2i).grow(-ROOM_FIT_PAD) \
@@ -995,10 +1028,12 @@ static func _tpl_set(grid: Array[String], t: Vector2i, sym: String) -> void:
     if _open_floor(grid, t):
         _set_cell(grid, t, sym)
 
-## КОЛОННЫЙ ЗАЛ: два ряда колонн вдоль длинной оси (шаг 3–4), между
-## ними — ковровая дорожка шириной 2.
+## КОЛОННЫЙ ЗАЛ: два ряда колонн вдоль длинной оси (шаг 4–5 — ШАГ 59:
+## между колоннами минимум 3 свободных клетки, иначе «тесные» проверки
+## графа героя вырезают ВСЕ клетки зазора и комната теряет клик-маршрут),
+## между ними — ковровая дорожка шириной 2.
 static func _tpl_colonnade(grid: Array[String], room: Rect2i) -> void:
-    var step := 3 + randi() % 2
+    var step := 4 + randi() % 2
     if room.size.x >= room.size.y:
         for x in range(room.position.x + 2, room.end.x - 2, step):
             _tpl_set(grid, Vector2i(x, room.position.y + 2), "o")
@@ -1018,10 +1053,11 @@ static func _tpl_colonnade(grid: Array[String], room: Rect2i) -> void:
             if room.size.x >= 13:
                 _tpl_set(grid, Vector2i(cx + 1, y), "p")
 
-## КЕЛЬИ: частая сетка колонных кластеров 2x2 (шаг 4–5) — множество
+## КЕЛЬИ: сетка колонных кластеров 2x2 (шаг 6–7 — ШАГ 59: зазор между
+## кластерами 4–5 клеток ради связности графа героя) — множество
 ## маленьких альковов; в паре альковов — кости.
 static func _tpl_cells(grid: Array[String], room: Rect2i) -> void:
-    var step := 4 + randi() % 2
+    var step := 6 + randi() % 2
     for y in range(room.position.y + 2, room.end.y - 2, step):
         for x in range(room.position.x + 2, room.end.x - 2, step):
             _tpl_set(grid, Vector2i(x, y), "o")
@@ -1041,17 +1077,19 @@ static func _tpl_chapel(grid: Array[String], room: Rect2i) -> void:
         _tpl_set(grid, Vector2i(cx, y), "p")
         if room.size.x >= 16:
             _tpl_set(grid, Vector2i(cx + 1, y), "p")
-    for y in range(room.position.y + 2, room.end.y - 2, 3):
+    # ШАГ 59: колонны по бокам разрежены (каждые 5, было 3) — граф героя
+    for y in range(room.position.y + 2, room.end.y - 2, 5):
         _tpl_set(grid, Vector2i(room.position.x + 2, y), "o")
         _tpl_set(grid, Vector2i(room.end.x - 3, y), "o")
     for i in range(2 + randi() % 2):
         _tpl_set(grid, Vector2i(cx - 1 + i, room.position.y + 1), "g")
 
-## БИБЛИОТЕКА: ряды «стеллажей» — пары колонн 1x2 с проходами шириной 3;
-## между рядами — кости и паутина по вкусу распорядителя.
+## БИБЛИОТЕКА: ряды «стеллажей» — пары колонн 1x2 с проходами шириной
+## 4 (ШАГ 59: было 2 — граф героя вырезал зазор целиком); между рядами
+## — кости и паутина по вкусу распорядителя.
 static func _tpl_library(grid: Array[String], room: Rect2i) -> void:
-    for x in range(room.position.x + 2, room.end.x - 2, 4):
-        for y in range(room.position.y + 2, room.end.y - 2, 3):
+    for x in range(room.position.x + 2, room.end.x - 2, 6):
+        for y in range(room.position.y + 2, room.end.y - 2, 5):
             _tpl_set(grid, Vector2i(x, y), "o")
             _tpl_set(grid, Vector2i(x, y + 1), "o")
     for i in range(2 + randi() % 3):
@@ -1126,17 +1164,17 @@ static func _connect_rooms(grid: Array[String], rooms: Array[Rect2i]) -> void:
         linked[best_new] = true
         linked_pairs[_pair_key(best_new, best_from)] = true
         _carve_corridor(grid, rooms[best_from], rooms[best_new])
-    # петли: 2–4 дополнительных прохода — маршруты не превращаются
-    # в единственную длинную нитку
-    var extra := randi_range(5, 7)
+    # петли: 14–20 дополнительных прохода — маршруты не превращаются
+    # в единственную длинную нитку (ШАГ 60: x3 к площади)
+    var extra := randi_range(14, 20)
     var guard := 0
-    while extra > 0 and guard < 60:
+    while extra > 0 and guard < 200:
         guard += 1
         var a := randi() % rooms.size()
         var b := randi() % rooms.size()
         if a == b or linked_pairs.has(_pair_key(a, b)):
             continue
-        if centers[a].distance_to(centers[b]) > 46.0:
+        if centers[a].distance_to(centers[b]) > 84.0:
             continue          # петли — только между близкими комнатами
         linked_pairs[_pair_key(a, b)] = true
         _carve_corridor(grid, rooms[a], rooms[b])
@@ -1191,17 +1229,40 @@ static func _carve_v_run(grid: Array[String], y0: int, y1: int, x: int) -> void:
         y += step
     _carve_strip_v(grid, x, y1)
 
-## Клетка горизонтального коридора + четыре под ней (ширина коридора 5).
-## Край карты не трогается: _set_cell сам игнорирует границу, а центры
-## комнат всегда отстоят от края минимум на 2 клетки.
+## Клетка горизонтального коридора + (CORR_W-1) под ней (шаг 59: ширина 7).
+## ШАГ 60: полная ширина и у края карты — полоса, обрезанная границей,
+## оставляла однопролётные каналы (тело героя там не проходит, walkthrough
+## вяз у кромки); полоса сдвигается внутрь карты целиком.
 static func _carve_strip_h(grid: Array[String], x: int, y: int) -> void:
-    for dy in range(5):
+    y = mini(y, MAP_H - CORR_W - 1)
+    for dy in range(CORR_W):
         _set_cell(grid, Vector2i(x, y + dy), ".")
 
-## Клетка вертикального коридора + четыре справа (ширина коридора 5).
+## Клетка вертикального коридора + (CORR_W-1) справа (шаг 59: ширина 7;
+## ШАГ 60: у края карты полоса сдвигается внутрь — см. _carve_strip_h).
 static func _carve_strip_v(grid: Array[String], x: int, y: int) -> void:
-    for dx in range(5):
+    x = mini(x, MAP_W - CORR_W - 1)
+    for dx in range(CORR_W):
         _set_cell(grid, Vector2i(x + dx, y), ".")
+
+## ШАГ 60: замуровать одиночные «карманы» — клетки пола, окружённые
+## четырьмя твёрдыми соседями по кресту (наложение колонн шаблонов и
+## декора). Такой карман недостижим для 4-связной навигации: сундук,
+## бочка или хранитель, попавшие туда, заперты навсегда. Клетка была
+## недостижима и до замуровки — связность этажа не меняется.
+static func _seal_pockets(grid: Array[String]) -> int:
+    var sealed := 0
+    for y in range(1, MAP_H - 1):
+        for x in range(1, MAP_W - 1):
+            if SOLID.contains(String(grid[y][x])):
+                continue
+            if SOLID.contains(String(grid[y][x - 1])) \
+                    and SOLID.contains(String(grid[y][x + 1])) \
+                    and SOLID.contains(String(grid[y - 1][x])) \
+                    and SOLID.contains(String(grid[y + 1][x])):
+                _set_cell(grid, Vector2i(x, y), "o")
+                sealed += 1
+    return sealed
 
 ## Декор по теме этажа: колонны по углам больших комнат и рядами в широких
 ## залах; паутина, кости, кровь и светящиеся трещины на случайных полах.
@@ -1215,10 +1276,12 @@ static func _sprinkle_decor(grid: Array[String], rooms: Array[Rect2i],
                 var t: Vector2i = room.position + corner
                 if randi() % 3 != 0 and String(grid[t.y][t.x]) == ".":
                     _set_cell(grid, t, "o")
-        # широкие залы: колонны рядами (как в храме)
+        # широкие залы: колонны рядами (как в храме); ШАГ 59: каждые 5
+        # строк (было 3) — между колоннами остаётся связный коридор
+        # графа героя
         if room.size.x >= 11 and room.size.y >= 7:
             var col_x := [room.position.x + 3, room.end.x - 4]
-            for yy in range(room.position.y + 2, room.end.y - 2, 3):
+            for yy in range(room.position.y + 2, room.end.y - 2, 5):
                 for xx in col_x:
                     var t2 := Vector2i(xx, yy)
                     if String(grid[t2.y][t2.x]) == ".":
@@ -1307,24 +1370,31 @@ static func _pick_foe_spawns(grid: Array[String], rooms: Array[Rect2i],
                     continue
                 free.append(t)
     var want := foe_count_for_floor(floor_num, dungeon_id)
-    # стартовая зона: на обычных этажах враги дальше 10 тайлов от входа,
-    # на этаже босса — дальше 8 (зал большой, но прихожая должна быть тихой)
-    var spawn_dist := 64 if is_boss_floor else 100
+    # стартовая зона: враги дальше 84 px ПО ЭКРАНУ от входа (ШАГ 60:
+    # прежние «10 тайлов» сетки изометрия сжимала до 58 px — у спавна
+    # толпился народ); на этаже босса прихожая тихая — 60 px
+    var spawn_px := 60.0 if is_boss_floor else 84.0
     var guard := 0
-    while spawns.size() < want and not free.is_empty() and guard < 1600:
+    while spawns.size() < want and not free.is_empty() and guard < 6000:
         guard += 1
         var idx := randi() % free.size()
         var t := free[idx]
         free.remove_at(idx)
         if not _far_enough(grid, _tiles_of(spawns), t):
             continue
-        if t.distance_squared_to(spawn) <= spawn_dist:
+        if t.distance_squared_to(spawn) <= 64:
+            continue
+        var sdx := t.x - spawn.x
+        var sdy := t.y - spawn.y
+        if float(sdx - sdy) * float(sdx - sdy) * 64.0 \
+                        + float(sdx + sdy) * float(sdx + sdy) * 16.0 \
+                        <= spawn_px * spawn_px:
             continue
         spawns.append({"tile": t,
             "id": String(pool[randi() % pool.size()]), "elite": false})
-    # элитные чемпионы: на этаже босса 1–2, на остальных 0–1
-    var extra := randi_range(0, 1) if not is_boss_floor \
-        else randi_range(1, 2)
+    # элитные чемпионы: на этаже босса 3–4, на остальных 1–2
+    var extra := randi_range(1, 2) if not is_boss_floor \
+        else randi_range(3, 4)
     for i in range(mini(extra, spawns.size())):
         var pick := spawns[randi() % spawns.size()]
         pick["elite"] = true
@@ -1359,6 +1429,21 @@ static func _pick_foe_spawns(grid: Array[String], rooms: Array[Rect2i],
 
 ## Шаг 34: самый дальний от точки чистый тайл интерьера комнаты
 ## (кольцо-стена отсечено: _open_floor не пропускает «#» и «D»).
+## ШАГ 58: дальний от точки СВОБОДНЫЙ тайл интерьера (байпас taken) —
+## для бочки запертой комнаты, чтобы не встать на сундук-награду.
+static func _farthest_free_inside(grid: Array[String], room: Rect2i,
+        from: Vector2i, taken: Array[Vector2i]) -> Vector2i:
+    var best := Vector2i(-1, -1)
+    var best_d := -1.0
+    for t in _interior_floors(grid, room):
+        if taken.has(t):
+            continue
+        var d := float(t.distance_squared_to(from))
+        if d > best_d:
+            best_d = d
+            best = t
+    return best
+
 static func _farthest_inside(grid: Array[String], room: Rect2i,
         from: Vector2i) -> Vector2i:
     var best := Vector2i(-1, -1)
@@ -1510,7 +1595,7 @@ static func _pick_torch_tiles(grid: Array[String], spawn: Vector2i,
                 walls_near.append(t)
     var want := randi_range(TORCHES_MIN, TORCHES_MAX)
     var guard := 0
-    while torches.size() < want and not walls_near.is_empty() and guard < 800:
+    while torches.size() < want and not walls_near.is_empty() and guard < 2200:
         guard += 1
         var idx := randi() % walls_near.size()
         var t2 := walls_near[idx]
@@ -1590,10 +1675,11 @@ static func _pick_prop_tiles(grid: Array[String], rooms: Array[Rect2i],
         kinds = ["sacks", "barrel", "lantern"]
     # шаг 34: реквизита на этаже больше (карта втрое крупнее)
     # шаг 42: пол вдвое больше — реквизита x1.5 (12–18), залы не пустые
-    var want := randi_range(12, 18)
+    # ШАГ 60: пол x3 — реквизита x2.8 (33–48)
+    var want := randi_range(33, 48)
     var base := props.size()   # уже стоящие: кристаллы сокровищницы
     var guard := 0
-    while props.size() < base + want and guard < 900:
+    while props.size() < base + want and guard < 2400:
         guard += 1
         var room := rooms[randi() % rooms.size()]
         if room == rooms[0] or _room_locked(locked, room):
@@ -1614,8 +1700,12 @@ static func _pick_prop_tiles(grid: Array[String], rooms: Array[Rect2i],
         if vault.size.x > 0 and L_rect == vault:
             continue
         var keeper := _farthest_inside(grid, L_rect, L["door"] as Vector2i)
-        var spot := _farthest_inside(grid, L_rect,
-            keeper if keeper.x >= 0 else (L["door"] as Vector2i))
+        # ШАГ 58: раньше формула была «самый дальний от хранителя» — ТА ЖЕ,
+        # что у сундука-награды в _pick_chest_tiles: бочка вставала ровно
+        # НА сундуке в каждой запертой комнате. Теперь бочка занимает
+        # дальний СВОБОДНЫЙ тайл (сундуки/враги уже в taken).
+        var from_pt := keeper if keeper.x >= 0 else (L["door"] as Vector2i)
+        var spot := _farthest_free_inside(grid, L_rect, from_pt, taken)
         if spot.x >= 0:
             props.append({"tile": spot, "kind": "barrel"})
             taken.append(spot)
@@ -1653,8 +1743,8 @@ static func _pick_locked_rooms(grid: Array[String], rooms: Array[Rect2i],
         vault: Rect2i, ante: Rect2i, is_boss_floor: bool) \
         -> Array[Dictionary]:
     var locked: Array[Dictionary] = []
-    # шаг 42: этаж вдвое больше — запертых комнат чуть больше (2–4)
-    var want := randi_range(2, 3) if is_boss_floor else randi_range(2, 4)
+    # ШАГ 60: этаж x3 — запертых комнат больше (5–9)
+    var want := randi_range(5, 7) if is_boss_floor else randi_range(5, 9)
     var candidates: Array[Rect2i] = []
     # сокровищница — первый кандидат (золото за дверью), НО и она не
     # запирается, если в ней стоит лестница вниз (vault бывает самой
@@ -1971,7 +2061,7 @@ static func _pick_plain_doors(grid: Array[String], rooms: Array[Rect2i],
         spawn: Vector2i, _up: Vector2i, _down: Vector2i,
         locked: Array[Dictionary], is_boss_floor: bool) -> Array[Dictionary]:
         var out: Array[Dictionary] = []
-        var want := randi_range(4, 7) if not is_boss_floor else 3
+        var want := randi_range(10, 16) if not is_boss_floor else 6
         var candidates: Array[Rect2i] = []
         for i in range(rooms.size()):
                 var room := rooms[i]

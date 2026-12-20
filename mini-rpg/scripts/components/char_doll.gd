@@ -133,16 +133,15 @@ func _setup_sprite() -> void:
     # базовый масштаб: кадр листа -> размер модели в текстуре
     var s: float = _visual_frame_h / (MODEL_H * DollStage.PX_PER_UNIT)
     spr.scale = Vector2(s, s)
-    # ноги модели стоят на якоре слота: их текстурная координата известна,
-    # поэтому центр спрайта подбираем так, чтобы СТОПЫ попали на node+3
-    # (как у прежних спрайтов), с компенсацией масштаба куклы
+    # ноги модели стоят на якоре слота: их текстурная координата известна.
+    # ШАГ 58 (work4-конвенция, QA-этап 57): СТУПНИ — на Node2D-origin
+    # (не node+3): корень ноды, проекция ступней и физический круг совмещены.
+    # Смещение спрайта делится на масштаб куклы (наследие корректной схемы
+    # ШАГА 56): рост куклы компенсируется, ступни крупнючи встают на origin
+    # (проверено A/B-рендером: посадка на ромб без зазора и провала).
     var feet_tex: float = _stage.slot_feet_y(_slot)
     var feet_local: float = (feet_tex - rect.position.y - rect.size.y * 0.5) * s
-    # ШАГ 56: стопы — ровно на node+3 (как у прежних спрайтов), с КОРРЕКТНОЙ
-    # компенсацией масштаба куклы: doll.scale * (spr.y + feet_local) = 3.
-    # Прежняя формула (3 - feet_local)/scale делила на масштаб ВСЮ сумму и
-    # опускала ноги на (scale-1)*feet_local (герой 1.3x — на ~7.5 px в пол).
-    spr.position = Vector2(0.0, 3.0 / maxf(scale.y, 0.01) - feet_local)
+    spr.position = Vector2(0.0, -feet_local / maxf(scale.y, 0.01))
     add_child(spr)
 
 func _exit_tree() -> void:
@@ -365,9 +364,13 @@ func is_doll() -> bool:
 func _set_anim(a: String) -> void:
     if _anim == "die" and a != "die":
         return    # мёртвые не оживают
-    if a != _anim:
-        _anim = a
-        _anim_t = 0.0
+    # ШАГ 58: таймер анимации сбрасывается ВСЕГДА (и при повторной установке
+    # того же состояния): _set_anim = «начать состояние заново». Все игровые
+    # вызовы (play/переходы поз) и так идут только по переходам состояний,
+    # а тесты получают детерминированную позу покоя (idle при t=0 — боб
+    # корня 0, низ модели ровно на Y=0).
+    _anim = a
+    _anim_t = 0.0
 
 # --------------------------------------------------- API AnimatedSprite2D
 
@@ -444,7 +447,40 @@ func _advance_facing(delta: float) -> void:
 
 # ------------------------------------------------------------- позы
 
+## ШАГ 62 (задача 5 — графика): время кувырка (перекат, этап 61).
+## Гасится в _pose каждый кадр; поза сворачивается/разворачивается
+## по синусу — без рывков на входе и выходе.
+var _roll_t := 0.0
+const ROLL_POSE_T := 0.22   # чуть дольше кувырка (0.18) — мягкий выход
+
+## Поза КУВЫРКА: торс складывается вперёд, руки/ноги поджимаются.
+## Корень строго вертикален (ШАГ 58 — вертикаль у стен), низ в Y=0.
+func roll() -> void:
+    _roll_t = ROLL_POSE_T
+
+func _pose_roll(fold: float) -> void:
+    var torso: Node3D = _parts.get("torso")
+    if torso != null:
+        torso.rotation.x = 1.15 * fold
+        torso.rotation.z = 0.0
+    for key in ["arm_l", "arm_r"]:
+        var a: Node3D = _parts.get(key)
+        if a != null:
+            a.rotation.x = -0.9 * fold
+            a.rotation.z = 0.0
+    for key in ["leg_l", "leg_r"]:
+        var l: Node3D = _parts.get(key)
+        if l != null:
+            l.rotation.x = 0.8 * fold
+
 func _pose(delta: float) -> void:
+    # ШАГ 62: кувырок перекрывает обычные позы; по завершении мягко
+    # возвращаемся (fold уходит в 0 — конечности распрямляются)
+    _roll_t = maxf(0.0, _roll_t - delta)
+    if _roll_t > 0.0 and _arch == "humanoid":
+        var fold := sin((1.0 - _roll_t / ROLL_POSE_T) * PI)
+        _pose_roll(fold)
+        return
     match _arch:
         "humanoid":
             _pose_humanoid()
@@ -485,14 +521,18 @@ func _pose_humanoid() -> void:
                 arm_r.rotation.z = -0.10 - sin(t * 1.1) * 0.03
             if torso != null:
                 torso.rotation.x = sin(t * 1.05) * 0.02
+                torso.rotation.z = 0.0   # ШАГ 58: крен ходьбы (на торсе) гасится в покое
         "walk":
             var ph := _phase
             # ШАГ 55: боб ходьбы УДВОЕН (0.03 -> 0.07): корпус поднимается
             # в фазе переноса ноги и опускается на «постановку стопы»
             # (фаза кратна π) — шаг читается как контакт с полом, а не
-            # скольжение в воздухе. Плюс лёгкий крен корпуса в такт.
+            # скольжение в воздухе.
+            # ШАГ 58 (QA-56, гибрид): КОРЕНЬ модели всегда строго вертикален
+            # (наклоны — только торс/конечности): крен ходаьбы перенесён
+            # с root на торс — вертикаль 3D-модели у стен сохраняется.
             root.position.y = absf(sin(ph)) * 0.07
-            root.rotation.z = sin(ph * 2.0) * 0.02
+            root.rotation.z = 0.0
             if leg_l != null:
                 leg_l.rotation.x = sin(ph) * 0.55
             if leg_r != null:
@@ -506,6 +546,7 @@ func _pose_humanoid() -> void:
                 arm_r.rotation.z = -0.08
             if torso != null:
                 torso.rotation.x = 0.08 + absf(sin(ph)) * 0.02
+                torso.rotation.z = sin(ph * 2.0) * 0.02
         "attack":
             # замах (0-0.12) -> удар (0.12-0.22) -> возврат
             var k := 0.0
@@ -586,7 +627,9 @@ func _pose_beast() -> void:
     var legs: Array = _parts.get("legs", [])
     match _anim:
         "idle":
-            root.position.y = sin(t * 2.4) * 0.01
+            # ШАГ 58 (work4): боб только ВВЕРХ (absf) — корпус не ныряет
+            # под пол на нижней полуволне
+            root.position.y = absf(sin(t * 2.4)) * 0.01
             _wiggle_legs(t * 2.0, 0.12)
         "walk":
             var ph := _phase
@@ -617,6 +660,7 @@ func _pose_beast() -> void:
 func _pose_serpent() -> void:
     var t := _anim_t
     var segs: Array = _parts.get("segs", [])
+    var seg_r: Array = _parts.get("seg_r", [])
     var head: Node3D = _parts.get("head")
     var amp := 0.06 if _anim == "walk" else 0.02
     var speed := 5.0 if _anim == "walk" else 1.6
@@ -624,9 +668,15 @@ func _pose_serpent() -> void:
         var s: Node3D = segs[i]
         if s != null:
             s.position.x = sin(t * speed - float(i) * 0.9) * amp
-            s.position.y = absf(cos(t * speed - float(i) * 0.7)) * amp * 0.5
+            # ШАГ 58 (work4): волна — только ВВЕРХ от опорной высоты r:
+            # низ сегментов не уходит под Y=0 (раньше y присваивался 0..amp,
+            # и корпус змеи нырял под пол на радиус сегмента)
+            var base_r: float = float(seg_r[i]) if i < seg_r.size() else 0.1
+            s.position.y = base_r + absf(cos(t * speed - float(i) * 0.7)) \
+                    * amp * 0.5
     if head != null:
-        head.position.y = 0.02 + absf(sin(t * speed)) * 0.03
+        # череп (r≈0.12*0.8 по вертикали) не опускается под пол
+        head.position.y = 0.1 + absf(sin(t * speed)) * 0.03
     if _anim == "die":
         var d := minf(1.0, t / 0.5)
         _model.rotation.x = -d * PI * 0.35
@@ -857,13 +907,13 @@ func _build_humanoid(p: Dictionary) -> void:
     leg_l.position = Vector3(-0.09, -0.05, 0.0)
     hips.add_child(leg_l)
     _parts["leg_l"] = leg_l
-    _limb(leg_l, 0.5, dark(skin, 0.9), dark(cloth, 0.5), false)
+    _limb(leg_l, 0.5, dark(skin, 0.9), dark(cloth, 0.5), false, true)
 
     var leg_r := Node3D.new()
     leg_r.position = Vector3(0.09, -0.05, 0.0)
     hips.add_child(leg_r)
     _parts["leg_r"] = leg_r
-    _limb(leg_r, 0.5, dark(skin, 0.9), dark(cloth, 0.5), false)
+    _limb(leg_r, 0.5, dark(skin, 0.9), dark(cloth, 0.5), false, true)
 
     # оружие в правой кисти
     var weapon := String(p.get("weapon", ""))
@@ -874,14 +924,19 @@ func _build_humanoid(p: Dictionary) -> void:
         _attach_wings(torso, p.get("wing_color",
                 Color(0.25, 0.2, 0.35)))
 
+## Конечность: капсула от точки подвеса + сфера-кисть/стопа на конце.
+## ШАГ 58 (work4): foot=true — СТОПА (сфера радиуса r): низ сферы РОВНО на
+## Y=0 при подвесте pivot_y == len (ноги гоминида): центр на -len + r,
+## а не на -len — низ модели перестаёт уходить под пол на r (было −0.05).
+## Руки (foot=false) — прежняя посадка кисти на конце капсулы.
 func _limb(pivot: Node3D, len: float, skin: Color, cloth: Color,
-        sleeves: bool) -> void:
+        sleeves: bool, foot := false) -> void:
     var seg := _prim_capsule(0.045, len * 0.7,
                 _mat(cloth if sleeves else skin))
     seg.position = Vector3(0.0, -len * 0.5, 0.0)
     pivot.add_child(seg)
     var hand := _prim_sphere(0.05, _mat(skin))
-    hand.position = Vector3(0.0, -len, 0.0)
+    hand.position = Vector3(0.0, -len + (0.05 if foot else 0.0), 0.0)
     pivot.add_child(hand)
 
 func _mat_blade() -> StandardMaterial3D:
@@ -1507,7 +1562,9 @@ func _build_beast(p: Dictionary) -> void:
     for side in [-1.0, 1.0]:
         for i in range(3):
             var leg := Node3D.new()
-            leg.position = Vector3(side * 0.28, 0.18,
+            # ШАГ 58 (work4): лапы подняты на +0.05 — низ капсул/стоп
+            # (раньше −0.05) теперь на Y=0, зверь не «утопает» в полу
+            leg.position = Vector3(side * 0.28, 0.23,
                     -0.22 + 0.2 * i)
             root.add_child(leg)
             var seg := _prim_capsule(0.03, 0.2, _mat(
@@ -1524,16 +1581,21 @@ func _build_serpent(p: Dictionary) -> void:
     var skin: Color = p.get("skin", Color(0.4, 0.55, 0.3))
     var root := _model
     var segs := []
+    var seg_r := []
     var seg_n := 8
     for i in range(seg_n):
         var r := 0.11 - 0.01 * float(i)
         var s := _prim_sphere(r, _mat(skin if i % 2 == 0
                 else dark(skin, 0.8)))
-        s.position = Vector3(0.0, 0.1 + 0.015 * sin(float(i)) * 0.5,
-                -0.14 * float(i))
+        # ШАГ 58 (work4): центр каждого сегмента — на своей высоте r:
+        # низ сегмента РОВНО на Y=0 (раньше центр 0.1 при r 0.11 —
+        # основание змеи ныряло под пол)
+        s.position = Vector3(0.0, r, -0.14 * float(i))
         root.add_child(s)
         segs.append(s)
+        seg_r.append(r)
     _parts["segs"] = segs
+    _parts["seg_r"] = seg_r
 
     var head := Node3D.new()
     head.position = Vector3(0.0, 0.12, 0.28)

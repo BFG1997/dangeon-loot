@@ -133,18 +133,16 @@ static func start_dash(host, dir: Vector2 = Vector2.ZERO) -> bool:
             return _glide_dash(host, move_dir, info)
 
 ## Двойной тап направления: второй тап в пределах окна — рывок туда.
-## Вызывается из _input сцены на КАЖДОЕ нажатие move_*. У героев, чей
-## приём-перемещение на пробеле не является перемещением (бомж/варвар),
-## двойной тап ничего не тратит — их приём только на пробеле.
-## Шаг 31: фазовый рывок Некроманта — тоже перемещение; призывы Демоноолога
-## двойным тапом не тратятся.
+## Вызывается из _input сцены на КАЖДОЕ нажатие move_*.
+## ШАГ 61 (задача 4 — перекат): у воина/варвара/бомжа двойной тап —
+## ПЕРЕКАТ (кувырок-уклонение со своими i-frames и кулдауном, НЕ
+## тратит приём пробела; у воина «Рывок» остаётся на пробеле).
+## Прежним осталось перемещение мага (blink) и фазовый рывок некроманта;
+## оборотень и призывы — только пробел.
 ## Шаг 41: dir_xform — преобразование «экранных» осей в мировые (данж с
 ## орбитой камеры передаёт поворот; мир без вращения — по умолчанию).
 static func on_direction_tap(host, action: StringName,
         dir_xform: Callable = Callable()) -> bool:
-    var kind := dash_kind()
-    if kind != "dash" and kind != "blink" and kind != "phase_dash":
-        return false
     var now := Time.get_ticks_msec()
     var taps: Dictionary = host._last_dir_taps
     var last := int(taps.get(action, -1000000))
@@ -153,8 +151,55 @@ static func on_direction_tap(host, action: StringName,
         var v := dir_action_vector(action)
         if dir_xform.is_valid():
             v = dir_xform.call(v)
-        return start_dash(host, v)
+        if can_roll():
+            return start_roll(host, v)
+        var kind := dash_kind()
+        if kind == "blink" or kind == "phase_dash":
+            return start_dash(host, v)
     return false
+
+# ------------------------- ШАГ 61: ПЕРЕКАТ (задача 4)
+## Кувырок-уклонение на двойной тап направления: воин/варвар/бомж в
+## человеческой форме. Свои i-frames и кулдаун (приём пробела не
+## тратится — у каждого из трёх на пробеле свой приём: Рывок/Пинок/Хмель).
+const ROLL_CD := 1.2        # кулдаун переката, сек
+const ROLL_TIME := 0.18     # длительность, сек
+const ROLL_SPEED := 260.0   # ~47 px за перекат — увернуться от замаха
+const ROLL_IFRAMES := 0.30  # неуязвимость дольше самого кувырка
+const ROLL_CLASSES := ["warrior", "barbarian", "bum"]
+
+## Может ли текущий герой перекатываться (двойной тап направления).
+static func can_roll() -> bool:
+    return (not Game.werewolf_active) \
+            and ROLL_CLASSES.has(Game.hero_id)
+
+## Запуск переката: физика та же, что у рывка (_dash_time/_dash_dir),
+## но скорость/кулдаун/i-frames свои. Возврат false — нельзя (класс,
+## форма оборотня, кулдаун, идущий рывок).
+static func start_roll(host, dir: Vector2) -> bool:
+    if host.player == null or bool(host.get("_player_dead")):
+        return false
+    if not can_roll():
+        return false
+    if float(host.get("_roll_cd")) > 0.0 \
+                    or float(host.get("_dash_time")) > 0.0:
+        return false
+    var move_dir := dir.normalized()
+    if move_dir == Vector2.ZERO:
+        move_dir = host._facing_vector()
+    host._dash_dir = move_dir
+    host._dash_time = ROLL_TIME
+    host._dash_speed = ROLL_SPEED
+    host._dash_ghost = 0.0
+    host._dash_is_roll = true
+    host._roll_cd = ROLL_CD
+    Game.grant_iframes(ROLL_IFRAMES)
+    # ШАГ 62: кувырок куклы (торс складывается, ноги/руки поджаты)
+    var spr = host.get("_player_sprite")
+    if spr != null and spr.has_method("roll"):
+        spr.roll()
+    Sfx.play("dash", -3.0, 0.06, 0.68)   # ниже тоном и глуше — кувырок
+    return true
 
 static func dir_action_vector(action: StringName) -> Vector2:
     match action:
@@ -173,6 +218,8 @@ static func dir_action_vector(action: StringName) -> Vector2:
 static func _glide_dash(host, move_dir: Vector2, info: Dictionary) -> bool:
     host._dash_dir = move_dir
     host._dash_time = DASH_TIME
+    host._dash_speed = DASH_SPEED
+    host._dash_is_roll = false
     host._dash_cd = maxf(0.1, float(info.get("cd", DASH_CD)))
     host._dash_ghost = 0.0
     Game.grant_iframes(IFRAMES_DASH)
@@ -298,18 +345,25 @@ static func _drink(host, info: Dictionary) -> bool:
     return true
 
 ## Тик рывка (из _physics_process): гасит кулдаун и время, гонит героя
-## по направлению рывка, оставляет призрачный след.
+## по направлению рывка, оставляет призрачный след. ШАГ 61: перекат
+## живёт в той же физике (_dash_time/_dash_dir + _dash_speed), но с
+## кулдауном _roll_cd и «земляной» пылью вместо призрачной.
 static func tick_dash(host, delta: float, fx_parent: Node) -> void:
     host._dash_cd = maxf(0.0, float(host._dash_cd) - delta)
+    host._roll_cd = maxf(0.0, float(host._roll_cd) - delta)
     if float(host._dash_time) <= 0.0 or host.player == null:
         return
     host._dash_time = maxf(0.0, float(host._dash_time) - delta)
-    host.player.velocity = host._dash_dir * DASH_SPEED
+    host.player.velocity = host._dash_dir * float(host._dash_speed)
     host._dash_ghost += delta
     if fx_parent != null and float(host._dash_ghost) >= 0.05:
         host._dash_ghost = 0.0
+        var roll := bool(host._dash_is_roll)
         StrikeFx.poof(host, fx_parent,
-            host.player.position + Vector2(0, -10), Color(0.6, 0.8, 0.9), 5)
+            host.player.position + Vector2(0, -10),
+            Color(0.75, 0.62, 0.4) if roll else Color(0.6, 0.8, 0.9), 5)
+    if float(host._dash_time) <= 0.0 and bool(host._dash_is_roll):
+        host._dash_is_roll = false
 
 # --------------------------------------------------------------- телеграфы
 

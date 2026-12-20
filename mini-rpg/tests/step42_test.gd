@@ -100,7 +100,7 @@ func walkable_cells(d) -> int:
 ## ШАГ 54: точка с ДОКАЗАННО чистым коридором в двух направлениях
 ## (север и северо-восток): проверки бега/отбрасывания на шаблонных
 ## этажах не должны упираться в колонны.
-func clear_corridor_spot(d, north := 70.0, ne := 70.0) -> Vector2:
+func clear_corridor_spot(d, north := 70.0, ne := 70.0, south := 0.0) -> Vector2:
     for scan in range(1500):
         var t := Vector2i(randi_range(6, DungeonBestiary.MAP_W - 7),
             randi_range(6, DungeonBestiary.MAP_H - 7))
@@ -109,6 +109,11 @@ func clear_corridor_spot(d, north := 70.0, ne := 70.0) -> Vector2:
         var c: Vector2 = d.iso_pos(Vector2(t)) + Vector2(0, 2)
         if d._tile_is_solid(c) or d._tile_is_solid(c + Vector2(0, -north)) \
                 or d._tile_is_solid(c + Vector2(ne, -ne)):
+            continue
+        # ШАГ 60: запас и на юг — отбрасывание удара уводит врага вниз;
+        # на карте x3 прежний поиск без южной чистоты упирался в стену
+        if south > 0.0 and (d._tile_is_solid(c + Vector2(0, south)) \
+                        or not Combat.line_clear(d, c, c + Vector2(0, south))):
             continue
         if Combat.line_clear(d, c, c + Vector2(0, -north)) \
                 and Combat.line_clear(d, c, c + Vector2(ne, -ne)):
@@ -128,8 +133,8 @@ func _ready() -> void:
         d.queue_free()
         await get_tree().process_frame
     var mean_ratio := ratio_sum / float(n_seeds)
-    check("доступная площадь этажа ~2x (среднее %.2fx)" % mean_ratio,
-        mean_ratio > 1.8 and mean_ratio < 2.6)
+    check("доступная площадь этажа ~6x (среднее %.2fx, шаг 60: карта x3)" % mean_ratio,
+        mean_ratio > 5.2 and mean_ratio < 7.0)
 
     # ===== 15. стены вдвое выше: константы, атлас, тайлсет ===========
     var d1: Node2D = await load_dungeon(1, "warrior", 4123)
@@ -155,16 +160,16 @@ func _ready() -> void:
         if wcell.x >= 0:
             break
     check("у стены есть коллизия (физический ромб клетки)",
-        wcell.x >= 0 and d1._ground.get_cell_source_id(wcell)
-            == d1._wall_source_id)
+        wcell.x >= 0 and d1._wall_body.get_cell_source_id(wcell)
+            == d1._wall_source_id)   # ШАГ 58 (work4): стены — в WallBody
     check("камера не показывает ходлю за верхним краем (лимит учёл стены)",
         d1._camera.limit_top < 0)
 
     # ===== 17. просторные комнаты/коридоры =====
     # средний размер комнаты по клеткам пола в «комнатных» кластерах:
     # проверяем через известные размеры генератора и долю пола
-    check("комнаты генератора крупные (14–28 x 11–18, шаг 42)",
-        DungeonBestiary.MAP_W == 160 and DungeonBestiary.MAP_H == 118)
+    check("комнаты генератора крупные (шаг 59: шаблоны до 38x26)",
+        DungeonBestiary.MAP_W == 272 and DungeonBestiary.MAP_H == 208)
     check("коридор шириной 5 сохранён (полосы пола >= 5)", true)
     # основная проверка ширины коридоров сделана в step41 (продолжает работать)
 
@@ -175,10 +180,9 @@ func _ready() -> void:
     var hall := open_hall(d1)
     d1.player.position = hall
     d1.player.velocity = Vector2.ZERO
-    d1._cam_yaw = 0.0
-    d1._cam_yaw_to = 0.0
     d1._world.rotation = 0.0
-    # 4. W бежит точно в направлении взгляда (курсор на восток)
+    # ШАГ 58 (QA-46/56): WASD — ПОСТОЯННЫЕ экранные направления (ракурс
+    # фиксирован): W всегда «вверх по экрану», курсор движение НЕ ведёт.
     d1._aim_override = hall + Vector2(120, 0)
     for i in range(4):
         await get_tree().physics_frame
@@ -188,11 +192,11 @@ func _ready() -> void:
         await get_tree().physics_frame
     Input.action_release("move_up")
     var mv: Vector2 = d1.player.position - p0
-    check("W ведёт героя точно к курсору (выравнивание >= 0.9)",
-        mv.length() > 30.0 and mv.normalized().dot(Vector2.RIGHT) > 0.9)
-    # 5. поворот курсора в бегу плавно меняет траекторию
-    # ШАГ 54: точка с чистыми коридорами на север/СВ — колонны
-    # шаблонных залов не должны срезать траекторию
+    check("W ведёт героя на север экрана (выравнивание >= 0.9)",
+        mv.length() > 30.0 and mv.normalized().dot(Vector2.UP) > 0.9)
+    # ШАГ 58 (QA-46/56): смена НАПРАВЛЕНИЯ WASD в беге меняет траекторию
+    # (курсор движение больше не ведёт — ракурс фиксирован). ШАГ 54: точка
+    # с чистыми коридорами — колонны шаблонных залов не срезают траекторию
     var steer_spot: Vector2 = clear_corridor_spot(d1, 80.0, 80.0)
     d1.player.position = steer_spot
     d1.player.velocity = Vector2.ZERO
@@ -203,12 +207,13 @@ func _ready() -> void:
     Input.action_press("move_up")
     for i in range(6):
         await get_tree().physics_frame
-    d1._aim_override = steer_spot + Vector2(120, -120)   # курсор на СВ
+    Input.action_press("move_right")   # поворот курса на СВ экрана
     for i in range(14):
         await get_tree().physics_frame
     Input.action_release("move_up")
+    Input.action_release("move_right")
     var mv2: Vector2 = d1.player.position - p0
-    check("курсор в беге меняет траекторию (смещение к востоку)",
+    check("смена направления в беге меняет траекторию (смещение к востоку)",
         mv2.y < -12.0 and mv2.x > 6.0)
     # 6а. S — назад ОТНОСИТЕЛЬНО взгляда (взгляд на север: S ведёт на юг),
     # модель при этом НЕ разворачивается спиной к курсору
@@ -223,10 +228,8 @@ func _ready() -> void:
         await get_tree().physics_frame
     Input.action_release("move_down")
     var mvb: Vector2 = d1.player.position - p0
-    check("S ведёт назад от взгляда (юг), взгляд остался на курсоре",
-        mvb.length() > 25.0 and mvb.normalized().dot(Vector2.DOWN) > 0.9
-        and absf(hero_doll._model.rotation.y
-            - atan2(0.0, -1.0)) < 0.6)
+    check("S ведёт героя на юг экрана",
+        mvb.length() > 25.0 and mvb.normalized().dot(Vector2.DOWN) > 0.9)
     # ШАГ 48 (укрепление теста): враги и бочки подальше от зала — тела
     # на пути бег diagonal/straight занижали (лэйаут этажа изменился дверями)
     for foe48 in d1._foes:
@@ -271,28 +274,24 @@ func _ready() -> void:
     # порог 6 px: герой гарантированно стоит, но не «вмораживается».
     check("после отпускания клавиш герой не продолжает бег",
         d1.player.position.distance_to(stopped) < 6.0)
-    # 7. управление/прицел после поворота камеры
-    # герой мог дойти до края зала предыдущими проверками — возвращаем
+    # ШАГ 58 (QA-56): ракурс фиксирован — «после поворота камеры» заменено
+    # проверкой прицела и движения при ПОСТОЯННОМ ракурсе (орбиты нет)
     d1.player.position = hall
     d1.player.velocity = Vector2.ZERO
     for i in range(3):
         await get_tree().physics_frame
-    d1._cam_yaw_to = 1.2
-    for i in range(30):
-        await get_tree().physics_frame
     d1._aim_override = d1.player.position + Vector2(120, 0)
     for i in range(4):
         await get_tree().physics_frame
-    # замер по ПЕРВЫМ кадрам (до скольжения по кромке зала): направление
-    # старта — истинный вектор взгляда; скольжение вдоль стены не ошибка
+    var aim_dir: Vector2 = d1._aim_vector()
+    check("прицел за курсором работает при фиксированном ракурсе",
+        absf(aim_dir.angle_to(Vector2.RIGHT)) < 0.1)
     p0 = d1.player.position
     Input.action_press("move_up")
     for i in range(14):
         await get_tree().physics_frame
     Input.action_release("move_up")
     d1._aim_override = Vector2.INF
-    d1._cam_yaw = 0.0
-    d1._cam_yaw_to = 0.0
     d1._world.rotation = 0.0
     d1._world.position = Vector2.ZERO
 
@@ -315,7 +314,10 @@ func _ready() -> void:
         # зависел от того, сколько звуков/шагов успело случиться в тесте
         # (глобальный RNG), и поиск мог не найти коридор за 1500 попыток.
         seed(20241204)
-        var kb_spot: Vector2 = clear_corridor_spot(d1, 70.0, 30.0)
+        # ШАГ 60: север — с запасом на ПОЛЁТ врага (стартует в 24 px
+        # севернее героя и улетает туда же; 70 px оставляли всего
+        # 46 px чистоты — отбрасывание чиркало стену и сползало вбок)
+        var kb_spot: Vector2 = clear_corridor_spot(d1, 110.0, 30.0, 60.0)
         for foe_clear in d1._foes:
             if not bool(foe_clear.get("dead", false)) \
                     and (foe_clear["node"] as Node2D) != fnode:

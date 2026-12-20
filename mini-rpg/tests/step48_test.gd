@@ -174,15 +174,12 @@ func _ready() -> void:
         await frames(2)
         var beam_ok := true
         var beam_angles := 0
-        for yaw in [0.0, PI * 0.25, PI * 0.5, PI * 0.75, PI]:
-                m._cam_yaw_to = yaw
-                for i in range(240):
-                        await get_tree().physics_frame
-                        if absf(angle_difference(m._cam_yaw, yaw)) < 0.02:
-                                break
-                # прицел в «странном» направлении: 33° — не 4/8 секторов
+        # ШАГ 58 (QA-56): ракурс камеры ФИКСИРОВАН — варьируем НАПРАВЛЕНИЕ
+        # КУРСОРА (5 углов при одном ракурсе; раньше вращали камеру).
+        for aim_deg in [0.0, 45.0, 90.0, 135.0, 180.0]:
                 var aim: Vector2 = m.player.position \
-                        + Vector2(cos(0.576), sin(0.576)).normalized() * 120.0
+                        + Vector2(cos(deg_to_rad(aim_deg)), \
+                                sin(deg_to_rad(aim_deg))) * 120.0
                 aim = free_spot(m, aim, 30.0)
                 m._aim_override = aim
                 m._f_cd = 0.0
@@ -208,8 +205,9 @@ func _ready() -> void:
                 beam_angles += 1
                 await frames(6)
         m._aim_override = Vector2.INF
-        check("4. луч мага идёт точно на курсор при 5 углах камеры (лучей "
-                + "проверено: %d)" % beam_angles, beam_ok and beam_angles >= 5)
+        check("4. луч мага идёт точно на курсор при 5 направлениях прицела "
+                + "(лучей проверено: %d)" % beam_angles,
+                beam_ok and beam_angles >= 5)
         # 5: хитбокс = визуальная линия: враг НА линии получает урон
         var foe_on: Dictionary = m._foes[0] if not m._foes.is_empty() else {}
         if foe_on.is_empty():
@@ -559,25 +557,24 @@ func _ready() -> void:
                                         down_pit_spr = c
         check("18а. лестница ВВЕРХ — изо-спрайт ступеней (без 3D-модели)",
                 stairs_up_prop == null and up_iso_spr != null)
-        check("18б. лестница ВНИЗ — колодец: тайл дыры + спрайт кромки",
-                stairs_down_prop == null and down_pit_spr != null
+        # ШАГ 52/55 (QA-55): лестница ВНИЗ — ОБЪЁМНЫЙ спуск PropDoll
+        # (7 ступеней, площадки, поручни); растровый колодец — только
+        # аварийный fallback при нехватке слотов диорамы
+        check("18б. лестница ВНИЗ — объёмный PropDoll (тайл дыры на месте)",
+                stairs_down_prop != null
                 and d2._hole_tile_ok
                 and d2._tile_coord(">", 0, 0) == Vector2i(0, 26))
-        # изо-спрайты посажены на ромб клетки (ШАГ 53: холст 4x, скейл 0.25;
-        # сверяемся с константами сцены, а не с захардкоженным числом)
-        check(("18в. изо-спрайты лестниц в масштабе шага 53 (%s/%s)"
-                % [up_iso_spr != null \
-                        and is_equal_approx(up_iso_spr.scale.x,
-                                d2.STAIRS_UP_ISO_SCALE),
-                   down_pit_spr != null \
-                        and is_equal_approx(down_pit_spr.scale.x,
-                                d2.STAIRS_DOWN_ISO_SCALE)]),
-                up_iso_spr != null \
-                        and is_equal_approx(up_iso_spr.scale.x,
-                                d2.STAIRS_UP_ISO_SCALE)
-                and down_pit_spr != null \
-                        and is_equal_approx(down_pit_spr.scale.x,
-                                d2.STAIRS_DOWN_ISO_SCALE))
+        # изо-спрайты посажены на ромб клетки (ШАГ 53: холст 4x, скейл 0.25);
+        # сверяемся с константами сцены; колодец проверяем только если
+        # он реально использован как fallback
+        var up_scale_ok: bool = up_iso_spr != null \
+                and is_equal_approx(up_iso_spr.scale.x, d2.STAIRS_UP_ISO_SCALE)
+        var pit_scale_ok: bool = down_pit_spr == null \
+                or is_equal_approx(down_pit_spr.scale.x,
+                        d2.STAIRS_DOWN_ISO_SCALE)
+        check(("18в. масштабы изо-спрайтов лестниц (%s/%s)"
+                % [up_scale_ok, pit_scale_ok]),
+                up_scale_ok and pit_scale_ok)
         # 19: стоят на полу (модель у земли), зона взаимодействия доступна
         var stairs_area_ok := false
         for node in d2._level_root.get_children():

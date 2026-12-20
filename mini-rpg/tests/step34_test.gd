@@ -56,17 +56,17 @@ func _ready() -> void:
     print("=== STEP34 TEST ===")
 
     # ================= 1. масштаб карт (шаг 34, п.1) =================
-    check("карта 160x118 (шаг 42)", DungeonBestiary.MAP_W == 160 \
-        and DungeonBestiary.MAP_H == 118)
+    check("карта 272x208 (шаг 60)", DungeonBestiary.MAP_W == 272 \
+        and DungeonBestiary.MAP_H == 208)
     var ratio := float(DungeonBestiary.MAP_W * DungeonBestiary.MAP_H) \
         / float(112 * 84)
-    check("площадь этажа ~2x к шагу 41 (9408 -> 18880): %.2fx" % ratio,
-        ratio > 1.9 and ratio < 2.2)
+    check("площадь этажа ~6x к шагу 41 (9408 -> 56576): %.2fx" % ratio,
+        ratio > 5.7 and ratio < 6.3)
     check("дверь «D» твёрдая (в SOLID)", DungeonBestiary.SOLID.contains("D"))
-    check("сундуков на этаж больше (9–14 рассыпанных, шаг 42)",
-        DungeonBestiary.CHESTS_MIN >= 9 and DungeonBestiary.CHESTS_MAX >= 9)
-    check("факелов на этаж больше (34–46, шаг 42)",
-        DungeonBestiary.TORCHES_MIN >= 34)
+    check("сундуков на этаж больше (25–38 рассыпанных, шаг 60)",
+        DungeonBestiary.CHESTS_MIN >= 25 and DungeonBestiary.CHESTS_MAX >= 25)
+    check("факелов на этаж больше (92–124, шаг 60)",
+        DungeonBestiary.TORCHES_MIN >= 92)
 
     # ================= 2. генерация: двери, герметичность, награды =================
     var all_have_doors := true
@@ -96,7 +96,7 @@ func _ready() -> void:
                         or locked.size() != doors.size():
                     all_have_doors = false
                     print("    нет дверей: ", d_id, " этаж ", f)
-                if locked.size() > 4:   # шаг 42: до 4 запертых комнат
+                if locked.size() > 9:   # ШАГ 60: до 9 запертых комнат
                     all_have_doors = false
                 var spawn: Vector2i = fl["spawn"]
                 var up_t: Vector2i = fl["up"]
@@ -146,6 +146,8 @@ func _ready() -> void:
                             interior_open = false
                     if not interior_open:
                         opens_ok = false
+                        print("    дверь не открывает интерьер: ", d_id,
+                            " этаж ", f, " rect ", rect, " дверь ", door)
                     # награды внутри: сундук (в сокровищнице — два + награда),
                     # бочка (кроме сокровищницы), элитный хранитель;
                     # случайных неэлитных врагов нет
@@ -208,7 +210,7 @@ func _ready() -> void:
                     chests_total_ok = false
     check("проверено этажей: 48 (4 данжа x 4 этажа x 3 сида)",
         floors_checked == 48)
-    check("на КАЖДОМ этаже есть запертые комнаты (2–4, шаг 42)",
+    check("на КАЖДОМ этаже есть запертые комнаты (5–9, шаг 60)",
         all_have_doors)
     check("в среднем дверей на этаж ~2 (найдено %d)" % doors_seen,
         float(doors_seen) / float(floors_checked) >= 1.0)
@@ -229,22 +231,22 @@ func _ready() -> void:
     var bf: Dictionary = DungeonBestiary.generate_floor(
         DungeonBestiary.FLOORS, true, "dungeon_1")
     var bg: Array[String] = bf["grid"]
-    # шаг 42: зал босса отскейлен под карту 160x118 (было 37,8,34,20)
+    # ШАГ 60: зал босса отскейлен под карту 272x208 (96,12,80,44)
     var hall_ok := true
-    for y in range(10, 36):
-        for x in range(56, 102):
+    for y in range(12, 56):
+        for x in range(96, 176):
             # колонны «o» — законный декор зала; недопустимы только стены
             if String(bg[y][x]) == "#":
                 hall_ok = false
-    check("зал босса вырезан под новую карту (56,10,46,26, шаг 42)", hall_ok)
+    check("зал босса вырезан под новую карту (96,12,80,44, шаг 60)", hall_ok)
     var corridor_ok := true
-    for dx in range(6):
-        if DungeonBestiary.SOLID.contains(String(bg[38][76 + dx])):
+    for dx in range(10):
+        if DungeonBestiary.SOLID.contains(String(bg[58][131 + dx])):
             corridor_ok = false
-    check("проход зал->прихожая шириной 6 (шаг 42)", corridor_ok)
-    # ковёр: столбец cx = hall.x + hall.w/2 = 56+23 = 79, ряды 13..43
+    check("проход зал->прихожая шириной 10 (шаг 60)", corridor_ok)
+    # ковёр: столбец cx = hall.x + hall.w/2 = 96+40 = 136, ряды 15..69
     check("трон босса на ковровой дорожке",
-        String(bg[17][79]) == "p" and String(bg[21][79]) == "p")
+        String(bg[17][136]) == "p" and String(bg[21][136]) == "p")
     check("босс не в прихожей",
         (bf["boss_tile"] as Vector2i).distance_to(bf["spawn"]) > 10.0)
 

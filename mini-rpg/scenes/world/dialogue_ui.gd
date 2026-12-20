@@ -38,9 +38,13 @@ const CHARS_PER_SEC := 40.0
 ## высота — по контенту в диапазоне [PANEL_MIN_H; эффективный максимум],
 ## избыток растёт вверх. Эффективный максимум — не больше, чем влезает
 ## между консолью и верхним краем экрана.
-const PANEL_MIN_H := 176.0
+const PANEL_MIN_H := 208.0
 const PANEL_MAX_H := 460.0
 var bottom_reserve := 156.0
+
+## ЭТАП 64: портреты ключевых NPC/боссов стали нативными 128x128 —
+## слот портрета и рамка крупнее, шрифты диалога подняты.
+const PORTRAIT_SLOT := 160.0
 
 var _dim: ColorRect
 var _panel: PanelContainer
@@ -78,25 +82,25 @@ func _ready() -> void:
     _dim.add_child(_panel)
 
     var hbox := HBoxContainer.new()
-    hbox.add_theme_constant_override("separation", 12)
+    hbox.add_theme_constant_override("separation", 14)
     _panel.add_child(hbox)
 
-    # --- портрет в золотой рамке
+    # --- портрет в золотой рамке (ЭТАП 64: слот 160, кайма крупнее)
     var frame := PanelContainer.new()
     frame.mouse_filter = Control.MOUSE_FILTER_PASS
     var frame_style := UiStyle.flat_style(Color(0.05, 0.05, 0.1), COLOR_GOLD)
-    frame_style.set_border_width_all(3)
-    frame_style.content_margin_left = 4
-    frame_style.content_margin_right = 4
-    frame_style.content_margin_top = 4
-    frame_style.content_margin_bottom = 4
+    frame_style.set_border_width_all(4)
+    frame_style.content_margin_left = 6
+    frame_style.content_margin_right = 6
+    frame_style.content_margin_top = 6
+    frame_style.content_margin_bottom = 6
     frame.add_theme_stylebox_override("panel", frame_style)
     frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     hbox.add_child(frame)
 
     _portrait = TextureRect.new()
     _portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    _portrait.custom_minimum_size = Vector2(128, 128)
+    _portrait.custom_minimum_size = Vector2(PORTRAIT_SLOT, PORTRAIT_SLOT)
     _portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     _portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
     _portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -112,20 +116,20 @@ func _ready() -> void:
     # «Таинственный демон» + «поклонник смелости» в одну строку, и она
     # вылезала за панель по ширине. Стопкой — помещается любой диалог.
     _name_label = Label.new()
-    _name_label.add_theme_font_size_override("font_size", 15)
+    _name_label.add_theme_font_size_override("font_size", 17)
     _name_label.add_theme_color_override("font_color", COLOR_GOLD)
     _name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     vbox.add_child(_name_label)
 
     _role_label = Label.new()
-    _role_label.add_theme_font_size_override("font_size", 10)
+    _role_label.add_theme_font_size_override("font_size", 11)
     _role_label.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
     _role_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     vbox.add_child(_role_label)
 
     _text_label = Label.new()
     _text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    _text_label.add_theme_font_size_override("font_size", 13)
+    _text_label.add_theme_font_size_override("font_size", 15)
     _text_label.add_theme_color_override("font_color", Color(0.9, 0.92, 0.96))
     _text_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
     vbox.add_child(_text_label)
@@ -138,7 +142,7 @@ func _ready() -> void:
     _more_label = Label.new()
     _more_label.text = "▼ клик / E"
     _more_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    _more_label.add_theme_font_size_override("font_size", 10)
+    _more_label.add_theme_font_size_override("font_size", 11)
     _more_label.add_theme_color_override("font_color", COLOR_GOLD)
     _more_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     _more_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -146,8 +150,8 @@ func _ready() -> void:
 
     _trade_button = Button.new()
     _trade_button.text = "ТОРГОВАТЬ"
-    _trade_button.custom_minimum_size = Vector2(104, 30)
-    UiStyle.style_button(_trade_button, 12)
+    _trade_button.custom_minimum_size = Vector2(120, 32)
+    UiStyle.style_button(_trade_button, 13)
     _trade_button.visible = false
     _trade_button.pressed.connect(_on_trade_pressed)
     bottom_row.add_child(_trade_button)
@@ -210,8 +214,8 @@ func _fit_panel() -> void:
     # Шаг 24: у метки с автопереносом минимальная высота считается по её
     # ТЕКУЩЕЙ ширине — до первой раскладки она нулевая, и замер давал
     # гигантскую высоту (панель «на всю высоту экрана»). Ширина текстовой
-    # колонки известна из якорей панели: 340 px по якорям минус портрет
-    # (128 + рамки 6 + зазор 12) и минус отступы стиля панели.
+    # колонки известна из якорей панели: минус портрет (ЭТАП 64: 160 +
+    # рамка/отступы) и минус отступы стиля панели.
     if _text_label.size.x < 40.0:
         var panel_w := _panel.size.x
         if panel_w < 40.0:
@@ -219,7 +223,7 @@ func _fit_panel() -> void:
             if vp != null:
                 view_w = vp.get_visible_rect().size.x
             panel_w = maxf(200.0, view_w - 20.0)
-        _text_label.size.x = maxf(60.0, panel_w - 160.0)
+        _text_label.size.x = maxf(60.0, panel_w - 196.0)
     var min_h := _panel.get_combined_minimum_size().y
     var target := clampf(min_h + 2.0, PANEL_MIN_H, max_h)
     # Шаг 24: перезаписываем ОБА offsets — низ всегда на bottom_reserve,

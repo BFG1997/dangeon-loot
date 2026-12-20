@@ -42,6 +42,9 @@ func far_floor_point(d, from: Vector2, min_d: float) -> Vector2:
 
 ## Стена с полом по обе стороны (обе точки достижимы от from — один район).
 func find_wall(d, from: Vector2) -> Dictionary:
+        var best := {}
+        var best_len := 1 << 30
+        var tried := 0
         var n_walls := 0
         var n_sides := 0
         var n_clear := 0
@@ -64,12 +67,21 @@ func find_wall(d, from: Vector2) -> Dictionary:
                                         or FoeNav.find_path(d, from, bp).is_empty():
                                 continue
                         n_conn += 1
-                        if FoeNav.find_path(d, fp, bp).is_empty():
+                        var detour: Array = FoeNav.find_path(d, fp, bp)
+                        if detour.is_empty():
                                 continue   # нужен ОБХОД: стена между точками без прямого хода
-                        return {"front": fp, "back": bp, "wall": Vector2i(x, y)}
+                        # ШАГ 60: из первых 40 кандидатов — с САМЫМ КОРОТКИМ
+                        # обходом (первый на карте x3 давал 113 сегментов
+                        # марафона — тест «дошёл до строя» не про это)
+                        tried += 1
+                        if detour.size() < best_len:
+                                best_len = detour.size()
+                                best = {"front": fp, "back": bp, "wall": Vector2i(x, y)}
+                        if tried >= 40:
+                                return best
         print("  [dbg] стен=", n_walls, " с полом по бокам=", n_sides,
                 " достижимы от героя=", n_conn)
-        return {}
+        return best
 
 func any_foe(d) -> Dictionary:
         for f in d._foes:
@@ -110,7 +122,7 @@ func _ready() -> void:
                 foe["sees_now"] = false
                 var reached := false
                 var ever_solid := false
-                for i in range(900):
+                for i in range(1800):
                         await get_tree().physics_frame
                         if FoeNav.tile_of(d, fnode.position) == Vector2i(-1, -1) \
                                         or d._tile_is_solid(fnode.position):
@@ -166,14 +178,6 @@ func _ready() -> void:
                 d._minions.erase(ally)
 
         # ======= 3. союзник догоняет героя за стеной ПО МАРШРУТУ (без телепорта)
-        # всех врагов убираем далеко и глушим — иначе союзник уйдёт в погоню
-        for other in d._foes:
-                other["stun_until"] = Time.get_ticks_msec() + 1000000
-                other["aggro"] = false
-                other["sees_now"] = false
-                other["speed_override"] = 0.0
-                (other["node"] as Node2D).position = far_floor_point(d,
-                        d.player.position, 400.0)
         var w3 := find_wall(d, d.player.position)
         if w3.is_empty():
                 check("3а. стена для догоняющего союзника найдена", false)
@@ -184,6 +188,16 @@ func _ready() -> void:
                 d.player.position = w3["front"]
                 anode3.position = w3["back"]   # за стеной от героя
                 ally3["last_good"] = anode3.position
+                # ШАГ 60: врагов уводим ПОСЛЕ установки союзника и ДАЛЬШЕ ОТ
+                # СОЮЗНИКА (враг в радиусе CHASE_RANGE переключал его в
+                # погоню вместо строя — как в step58-7а)
+                for other in d._foes:
+                        other["stun_until"] = Time.get_ticks_msec() + 1000000
+                        other["aggro"] = false
+                        other["sees_now"] = false
+                        other["speed_override"] = 0.0
+                        (other["node"] as Node2D).position = far_floor_point(d,
+                                anode3.position, 400.0)
                 var max_step := 0.0
                 var ally_solid3 := false
                 var caught := false
@@ -256,11 +270,22 @@ func _ready() -> void:
                 Minions.build_undead_rec(any_foe(b)["def"], 60))
         var anode6: Node2D = ally6["node"]
         # грубо вставляем союзника в твёрдую клетку (редкий выброс/скриптовый сдвиг)
+        # ШАГ 59: нужен '#' С ПОЛОМ по соседству — первый попавшийся «#»
+        # на новой генерации сидит в толще границы карты, и ближайший
+        # пол дальше радиуса поиска страховки (free_spot_near)
         var wall_pos := Vector2.INF
         for y in range(2, DungeonBestiary.MAP_H - 2):
                 for x in range(2, DungeonBestiary.MAP_W - 2):
-                        if String(b._grid[y][x]) == "#":
-                                wall_pos = b.iso_pos(Vector2(x, y))
+                        if String(b._grid[y][x]) != "#":
+                                continue
+                        for off in [Vector2i(1, 0), Vector2i(-1, 0),
+                                        Vector2i(0, 1), Vector2i(0, -1)]:
+                                var nb: Vector2i = Vector2i(x, y) + off
+                                if not DungeonBestiary.SOLID.contains(
+                                                String(b._grid[nb.y][nb.x])):
+                                        wall_pos = b.iso_pos(Vector2(x, y))
+                                        break
+                        if wall_pos.is_finite():
                                 break
                 if wall_pos.is_finite():
                         break

@@ -100,6 +100,52 @@ const COLOR_GOLD := Color(1, 0.84, 0)
 const CHAR_W := 24
 const CHAR_H := 32
 
+## ЭТАП 63 (задача 5, продолжение): варианты тайлов мира. Пул = базовый
+## тайл (для веса повторён) + варианты из рядов 3-4 атласа world_tiles.png
+## (генератор tools/gen_world_variants_step63.py). Только не-твёрдые
+## символы — коллизии и SOLID_TILES не затронуты, геометрия та же.
+const TILE_VARIANTS := {
+    "c": [Vector2i(0, 1), Vector2i(0, 1), Vector2i(0, 3), Vector2i(0, 3),
+            Vector2i(0, 4)],
+    "m": [Vector2i(1, 1), Vector2i(1, 1), Vector2i(1, 3)],
+    "p": [Vector2i(2, 1), Vector2i(2, 1), Vector2i(2, 1), Vector2i(2, 3)],
+    "d": [Vector2i(3, 1), Vector2i(3, 1), Vector2i(3, 3), Vector2i(3, 3),
+            Vector2i(3, 4)],
+    ",": [Vector2i(4, 1), Vector2i(4, 1), Vector2i(4, 3)],
+    ".": [Vector2i(5, 1), Vector2i(5, 1), Vector2i(5, 3), Vector2i(6, 3),
+            Vector2i(5, 4)],
+    "g": [Vector2i(6, 1), Vector2i(6, 1), Vector2i(6, 1), Vector2i(7, 3)],
+}
+
+## ЭТАП 63: приглушённый вечерний тон мира — как в данже (CanvasModulate
+## «Air»), факелы/жаровни/окна получают аддитивное свечение поверх тона.
+const AIR_TINT := Color(0.84, 0.82, 0.96)
+const GLOW_TEX_PATH := "res://assets/sprites/props/glow.png"
+const FOG_TEX_PATH := "res://assets/sprites/props/fog_wisp.png"
+## Свечение пропов: цвет/масштаб/смещение по Y/мерцание. Ключ — префикс
+## имени пропа (см. _prop_light_key): факелы, жаровни, горн, фонари,
+## кристаллы (голубые/фиолетовые), фонтан, луна, планета.
+const PROP_LIGHTS := {
+    "torch": {"color": Color(1.0, 0.75, 0.4), "scale": 2.4, "dy": 14.0,
+            "flicker": true},
+    "brazier": {"color": Color(1.0, 0.68, 0.34), "scale": 3.0, "dy": 12.0,
+            "flicker": true},
+    "forge": {"color": Color(1.0, 0.6, 0.3), "scale": 3.0, "dy": 12.0,
+            "flicker": true},
+    "lantern": {"color": Color(1.0, 0.85, 0.55), "scale": 1.7, "dy": 10.0,
+            "flicker": false},
+    "crystal": {"color": Color(0.45, 0.8, 0.95), "scale": 2.0, "dy": 10.0,
+            "flicker": true},
+    "crystal_violet": {"color": Color(0.7, 0.5, 1.0), "scale": 2.0, "dy": 10.0,
+            "flicker": true},
+    "fountain": {"color": Color(0.55, 0.8, 1.0), "scale": 2.6, "dy": 10.0,
+            "flicker": false},
+    "moon": {"color": Color(0.8, 0.85, 1.0), "scale": 3.6, "dy": 10.0,
+            "flicker": false},
+    "planet": {"color": Color(0.6, 0.7, 1.0), "scale": 4.4, "dy": 10.0,
+            "flicker": false},
+}
+
 ## Шаг 10/11: экран ходьбы и консоль UI. Мир рендерится в SubViewport во
 ## всю ширину окна минус консоль; нижние UI_BAR_H пикселей отданы нижней
 ## консоли: панель героя, кнопки действий и (на сенсорных экранах) джойстик
@@ -355,6 +401,23 @@ const QUEEN_ENRAGE_LINES := [
 const ENDING_TITLE := "КОНЕЦ ИГРЫ"
 const ENDING_TEXT := "Королева ночи развеялась по стелам замка, и Пустота впервые за тысячу лет промолчала. Двери четырёх подземелий стали просто дверями. Замок плывёт дальше — теперь уже просто по небу, без чужих глаз с юга. Ты выиграл у космоса один матч: он запомнит твоё имя до следующего игрока."
 const ENDING_BUTTON := "В ГЛАВНОЕ МЕНЮ"
+
+## ЭТАП 65: титры эпилога — нейтральные строки о игре.
+const ENDING_CREDITS := [
+        "Dungeon Loot",
+        "",
+        "Дизайн, код и пиксельный арт — студия одного цикла",
+        "Звуки подземелий — синтез без единого сэмпла",
+        "Отдельная благодарность факелам: ни один не погас",
+        "",
+        "Спасибо за игру!",
+]
+
+## ЭТАП 65: мерцающие звёзды поверх арта концовки (логические 960x540).
+const ENDING_TWINKLES := [
+        Vector2(120, 90), Vector2(844, 64), Vector2(718, 226),
+        Vector2(214, 318), Vector2(902, 340), Vector2(60, 244),
+]
 ## Шаг 24 (п.1): космос на юге жутчеет с каждым пройденным данжем.
 ## tint — затемнение южных рядов, eyes — сколько глаз смотрит из тьмы,
 ## hint — текст края мира на этой стадии.
@@ -414,6 +477,8 @@ var _hero_sheet_tex: Texture2D
 var _shadow_tex: Texture2D
 var _pointer_tex: Texture2D
 var _bolt_tex: Texture2D
+var _glow_tex: Texture2D        # ЭТАП 63: свечение факелов/окон/героя
+var _glow_mat: CanvasItemMaterial   # ЭТАП 63: аддитивное смешение
 # шаг 39: кэш A* для навигации демона/Королевы (FoeNav.build в _ready)
 var _nav_astar: AStar2D = null
 var _nav_w := 0
@@ -488,6 +553,9 @@ var _dash_dir := Vector2.ZERO            # направление рывка
 var _dash_cd := 0.0                      # кулдаун рывка, сек
 var _dash_ghost := 0.0                   # накопитель призрачного следа
 var _last_dir_taps := {}                 # время последнего тапа move_* (двойной тап)
+var _dash_speed := 300.0                 # скорость рывка/переката, px/с (ШАГ 61)
+var _dash_is_roll := false               # ШАГ 61: сейчас идёт ПЕРЕКАТ (не рывок)
+var _roll_cd := 0.0                      # ШАГ 61: кулдаун переката, сек
 var _hud_slots: Array = []               # слоты приёмов в консоли (шаг 27)
 var _hud_equip: Dictionary = {}          # мини-слоты экипировки (шаг 29)
 var _hud_buffs_box: HBoxContainer = null # индикаторы эффектов (шаг 29)
@@ -530,11 +598,24 @@ func _ready() -> void:
     _shadow_tex = load("res://assets/sprites/props/shadow.png")
     _pointer_tex = load("res://assets/sprites/props/pointer.png")
     _bolt_tex = load("res://assets/sprites/icons/magic_bolt.png")
+    # ЭТАП 63: свет/туман мира — грузим один раз
+    _glow_tex = load(GLOW_TEX_PATH)
+    _glow_mat = CanvasItemMaterial.new()
+    _glow_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
     get_viewport().size_changed.connect(_resize_layout)
     _build_walk_screen()
     _build_background()
     _build_cosmos_dread()
+    # ЭТАП 63: приглушённый вечерний тон (как «Air» этажей данжа) — до
+    # тайлов и сущностей, модулирует весь контент SubViewport. Хмель бомжа
+    # (_drink_air) остаётся своим узлом — цвета перемножаются.
+    var air := CanvasModulate.new()
+    air.name = "Air"
+    air.color = AIR_TINT
+    _world.add_child(air)
     _build_tiles()
+    _build_void_fog()
+    _build_window_glow()
     _build_entities()
     _build_props()
     _build_npcs()
@@ -711,6 +792,17 @@ func _build_tiles() -> void:
             var data := source.get_tile_data(coords, 0)
             data.add_collision_polygon(0)
             data.set_collision_polygon_points(0, 0, square)
+    # ЭТАП 63: тайлы-варианты тоже должны существовать в источнике.
+    # Пулы содержат и БАЗОВЫЕ координаты (вес), они уже созданы выше —
+    # поэтому variant_seen стартует с базовых, чтобы не дублировать.
+    var variant_seen := {}
+    for base_symbol in WorldMap.TILE_ATLAS:
+        variant_seen[WorldMap.TILE_ATLAS[base_symbol]] = true
+    for symbol in TILE_VARIANTS:
+        for coord in TILE_VARIANTS[symbol]:
+            if not variant_seen.has(coord):
+                variant_seen[coord] = true
+                source.create_tile(coord)
 
     _ground = TileMapLayer.new()
     _ground.name = "Ground"
@@ -719,7 +811,88 @@ func _build_tiles() -> void:
     for y in WorldMap.MAP_H:
         for x in WorldMap.MAP_W:
             var symbol: String = WorldMap.MAP[y][x]
-            _ground.set_cell(Vector2i(x, y), source_id, WorldMap.TILE_ATLAS[symbol])
+            # ЭТАП 63: повторяющиеся поверхности (мрамор/брусчатка/земля/
+            # трава) тасуются по хэшу клетки — как полы данжа (шаг 35).
+            # Твёрдые символы вариантов не имеют — геометрия не меняется.
+            var coord: Vector2i = WorldMap.TILE_ATLAS[symbol]
+            var pool: Array = TILE_VARIANTS.get(symbol, [])
+            if not pool.is_empty():
+                coord = pool[_world_cell_hash(x, y) % pool.size()]
+            _ground.set_cell(Vector2i(x, y), source_id, coord)
+
+## Хэш клетки (ЭТАП 63): тот же приём, что в данже — детерминированный
+## выбор варианта без диагональных полос.
+func _world_cell_hash(x: int, y: int) -> int:
+    return (x * 73856093 + y * 19349663) & 0x7fffffff
+
+## ЭТАП 63: медленные туманные полосы над космосом вокруг острова.
+## Двигаются своим твином (не параллаксом!) — дрожания камеры шага 30
+## нет: позиция тумана не зависит от камеры. Слои: звёзды -> туман ->
+## земля -> сущности (астероиды и парящие острова поверх тумана).
+func _build_void_fog() -> void:
+    var fog := Node2D.new()
+    fog.name = "VoidFog"
+    var candidates: Array[Vector2] = []
+    for y in range(WorldMap.MAP_H):
+        for x in range(WorldMap.MAP_W):
+            var s: String = WorldMap.MAP[y][x]
+            if s == "V" or (s >= "1" and s <= "6"):
+                candidates.append(Vector2(x, y))
+    if candidates.is_empty():
+        return
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 6363
+    var count := 10
+    for i in range(count):
+        var tile: Vector2 = candidates[(i * 7919 + 13) % candidates.size()]
+        var spr := Sprite2D.new()
+        spr.name = "FogWisp_%d" % i
+        spr.texture = load(FOG_TEX_PATH)
+        spr.position = tile * float(WorldMap.TILE_SIZE) \
+                + Vector2(8.0, 8.0)
+        spr.scale = Vector2(1.3 + 0.5 * rng.randf(), 0.8 + 0.4 * rng.randf())
+        spr.modulate = Color(0.62, 0.56, 0.85, 0.30)
+        fog.add_child(spr)
+        var drift := 10.0 + 8.0 * rng.randf()
+        var period := 7.0 + 5.0 * rng.randf()
+        var tw := create_tween().set_loops()
+        tw.tween_property(spr, "position:x", spr.position.x + drift, period) \
+                .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+        tw.tween_property(spr, "position:x", spr.position.x, period) \
+                .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+        var twa := create_tween().set_loops()
+        twa.tween_property(spr, "modulate:a", 0.16, period * 0.7) \
+                .set_trans(Tween.TRANS_SINE)
+        twa.tween_property(spr, "modulate:a", 0.34, period * 0.7) \
+                .set_trans(Tween.TRANS_SINE)
+    _world.add_child(fog)
+
+## ЭТАП 63: окна замка (символ W) — тёплое свечение свечи на фасаде,
+## мягкое медленное дыхание. Свет — до _entities, под фигурами.
+func _build_window_glow() -> void:
+    var windows: Array[Vector2] = []
+    for y in range(WorldMap.MAP_H):
+        for x in range(WorldMap.MAP_W):
+            if WorldMap.MAP[y][x] == "W":
+                windows.append(Vector2(x, y))
+    for i in range(windows.size()):
+        var tile: Vector2 = windows[i]
+        var node := Node2D.new()
+        node.name = "WindowGlow_%d" % i
+        node.position = tile * float(WorldMap.TILE_SIZE) + Vector2(8.0, 12.0)
+        var glow := Sprite2D.new()
+        glow.name = "Glow"
+        glow.texture = _glow_tex
+        glow.material = _glow_mat
+        glow.scale = Vector2(1.5, 1.5)
+        glow.modulate = Color(1.0, 0.82, 0.5, 0.55)
+        node.add_child(glow)
+        var tw := create_tween().set_loops()
+        tw.tween_property(glow, "modulate:a", 0.4, 1.3) \
+                .set_trans(Tween.TRANS_SINE)
+        tw.tween_property(glow, "modulate:a", 0.58, 1.3) \
+                .set_trans(Tween.TRANS_SINE)
+        _world.add_child(node)
 
 # ---------------------------------------------------------------- сущности (y-sort)
 
@@ -831,6 +1004,65 @@ func _build_props() -> void:
             shape.position = Vector2(0, -4)
             body.add_child(shape)
             node.add_child(body)
+
+        # ЭТАП 63: источники света — тёплое/холодное аддитивное свечение
+        _add_prop_glow(node, String(prop["name"]))
+
+## ЭТАП 63: ключ таблицы PROP_LIGHTS по имени пропа. Кристаллы Зорана
+## и violet-кристаллы юга — фиолетовые, обычные crystal_N — голубые.
+func _prop_light_key(prop_name: String) -> String:
+    if prop_name.begins_with("torch"):
+        return "torch"
+    if prop_name.begins_with("brazier"):
+        return "brazier"
+    if prop_name == "forge":
+        return "forge"
+    if prop_name.begins_with("lantern"):
+        return "lantern"
+    if prop_name.begins_with("crystal_zoran") \
+            or prop_name in ["crystal_4", "crystal_5", "crystal_6"]:
+        return "crystal_violet"
+    if prop_name.begins_with("crystal"):
+        return "crystal"
+    if prop_name == "fountain":
+        return "fountain"
+    if prop_name == "moon":
+        return "moon"
+    if prop_name == "planet":
+        return "planet"
+    return ""
+
+## ЭТАП 63: свечение пропа (glow.png, аддитивное) — цвет/размер из
+## PROP_LIGHTS; живые источники (факелы/жаровни/кристаллы) мерцают
+## твином на альфе. Возврат при пустом ключе — без света.
+func _add_prop_glow(node: Node2D, prop_name: String) -> void:
+    var key := _prop_light_key(prop_name)
+    if key.is_empty() or _glow_tex == null:
+        return
+    var cfg: Dictionary = PROP_LIGHTS[key]
+    var glow := Sprite2D.new()
+    glow.name = "Glow"
+    glow.texture = _glow_tex
+    glow.material = _glow_mat
+    glow.scale = Vector2.ONE * float(cfg["scale"])
+    glow.modulate = Color(cfg["color"], 0.8)
+    glow.position = Vector2(0, -float(cfg["dy"]))
+    node.add_child(glow)
+    if bool(cfg.get("flicker", false)):
+        var lo := 0.55
+        var hi := 0.85
+        var tw := create_tween().set_loops()
+        tw.tween_property(glow, "modulate:a", lo, randf_range(0.24, 0.4)) \
+                .set_trans(Tween.TRANS_SINE)
+        tw.tween_property(glow, "modulate:a", hi, randf_range(0.24, 0.4)) \
+                .set_trans(Tween.TRANS_SINE)
+    else:
+        # даже ровный свет едва заметно «дышит» — не мёртвая лампа
+        var tw := create_tween().set_loops()
+        tw.tween_property(glow, "modulate:a", 0.72, 1.1) \
+                .set_trans(Tween.TRANS_SINE)
+        tw.tween_property(glow, "modulate:a", 0.82, 1.1) \
+                .set_trans(Tween.TRANS_SINE)
 
 # ---------------------------------------------------------------- NPC
 
@@ -1392,23 +1624,51 @@ func _kill_queen(npc: Dictionary) -> void:
     _show_hint("Королева ночи развеялась по стелам. Пустота впервые за тысячу лет промолчала.", 6.0)
     _show_ending()
 
-## Экран «КОНЕЦ ИГРЫ» (шаг 24): затемнение, текст, выход в меню.
+## Экран «КОНЕЦ ИГРЫ» (шаг 24; ЭТАП 65 — арт и титры): парящий замок
+## на фоне луны (ending_art.png), мягкое затемнение, мерцающие звёзды,
+## эпилог и титры, выход в меню.
 func _build_ending_ui() -> void:
     _ending_layer = CanvasLayer.new()
     _ending_layer.name = "EndingOverlay"
     _ending_layer.layer = 40
     _ending_layer.visible = false
     add_child(_ending_layer)
+    var art := TextureRect.new()
+    art.name = "Art"
+    art.texture = load("res://assets/backgrounds/ending_art.png")
+    art.set_anchors_preset(Control.PRESET_FULL_RECT)
+    art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+    art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+    art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    _ending_layer.add_child(art)
     var dim := ColorRect.new()
+    dim.name = "Dim"
     dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-    dim.color = Color(0.02, 0.01, 0.05, 0.9)
+    dim.color = Color(0.02, 0.01, 0.05, 0.45)
+    dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
     _ending_layer.add_child(dim)
+    # мерцающие звёзды поверх арта — арт «дышит»
+    for i in range(ENDING_TWINKLES.size()):
+        var star := Sprite2D.new()
+        star.name = "Twinkle_%d" % i
+        star.texture = _glow_tex
+        star.material = _glow_mat
+        star.scale = Vector2(0.22, 0.22)
+        star.modulate = Color(0.85, 0.88, 1.0, 0.5)
+        star.position = ENDING_TWINKLES[i]
+        dim.add_child(star)
+        var tw := create_tween().set_loops()
+        tw.tween_property(star, "modulate:a", 0.12, 1.2 + 0.3 * i) \
+                .set_trans(Tween.TRANS_SINE)
+        tw.tween_property(star, "modulate:a", 0.5, 1.2 + 0.3 * i) \
+                .set_trans(Tween.TRANS_SINE)
     var center := CenterContainer.new()
     center.set_anchors_preset(Control.PRESET_FULL_RECT)
     center.mouse_filter = Control.MOUSE_FILTER_IGNORE
     dim.add_child(center)
     var panel := PanelContainer.new()
-    panel.custom_minimum_size = Vector2(320, 0)
+    panel.custom_minimum_size = Vector2(440, 0)
     panel.add_theme_stylebox_override("panel", UiStyle.panel_style())
     center.add_child(panel)
     var vbox := VBoxContainer.new()
@@ -1417,15 +1677,24 @@ func _build_ending_ui() -> void:
     var title := Label.new()
     title.text = ENDING_TITLE
     title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    title.add_theme_font_size_override("font_size", 24)
+    title.add_theme_font_size_override("font_size", 26)
     title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.3))
     vbox.add_child(title)
     var body := Label.new()
     body.text = ENDING_TEXT
     body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    body.add_theme_font_size_override("font_size", 11)
+    body.add_theme_font_size_override("font_size", 13)
     body.add_theme_color_override("font_color", Color(0.72, 0.75, 0.84))
     vbox.add_child(body)
+    # ЭТАП 65: титры — столбцом, спокойным серебром
+    var credits := Label.new()
+    credits.text = "\n".join(ENDING_CREDITS)
+    credits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    credits.add_theme_font_size_override("font_size", 12)
+    credits.add_theme_color_override("font_color", Color(0.8, 0.82, 0.9))
+    credits.add_theme_constant_override("line_spacing", 2)
+    vbox.add_child(credits)
     var btn := Button.new()
     btn.text = ENDING_BUTTON
     btn.custom_minimum_size = Vector2(0, 38)
@@ -1653,6 +1922,21 @@ func _build_player() -> void:
     _player_sprite.play("idle_down")
     player.add_child(_player_sprite)
 
+    # ЭТАП 63: мягкий прохладный свет вокруг героя (как в данже, но
+    # слабее — хаб светлее этажа) — ЗА спрайтом, не смывает тень.
+    if _glow_tex != null:
+        var light := Sprite2D.new()
+        light.name = "Glow"
+        light.texture = _glow_tex
+        light.material = _glow_mat
+        light.scale = Vector2(3.4, 3.4)
+        light.modulate = Color(0.92, 0.94, 1.0, 0.8)
+        light.position = Vector2(0, -8)
+        player.add_child(light)
+        var sprite_idx: int = _player_sprite.get_index()
+        if light.get_index() > sprite_idx:
+            player.move_child(light, sprite_idx)
+
     _camera = Camera2D.new()
     _camera.limit_left = 0
     _camera.limit_top = 0
@@ -1703,7 +1987,7 @@ func _physics_process(delta: float) -> void:
         if _dash_time > 0.0:
             moving = true
             dir = _dash_dir
-            player.velocity = _dash_dir * Combat.DASH_SPEED
+            player.velocity = _dash_dir * _dash_speed   # ШАГ 61: рывок или перекат
         else:
             var move_speed := SPEED
             # шаг 32: оборотень бегает на четырёх лапах — он быстрее всех

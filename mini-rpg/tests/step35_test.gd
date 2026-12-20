@@ -205,6 +205,11 @@ func _ready() -> void:
             marker_down = ch
     if marker_down != null:
         for c in marker_down.get_children():
+            # ШАГ 48/57: спуск вниз — ОБЪЁМНЫЙ PropDoll (диорама:
+            # ступени в тёмный проём); плоский колодец stairs_down_iso —
+            # только фолбэк, когда диораме не хватило слотов
+            if c is PropDoll:
+                down_iso = true
             if c is Sprite2D:
                 var t_dn: Texture2D = (c as Sprite2D).texture
                 if t_dn != null \
@@ -212,7 +217,7 @@ func _ready() -> void:
                         == dungeon.STAIRS_DOWN_ISO_TEX:
                     down_iso = absf((c as Sprite2D).scale.x
                         - dungeon.STAIRS_DOWN_ISO_SCALE) < 0.05
-    check("лестница ВНИЗ — изо-спрайт колодца stairs_down_iso (шаг 53)",
+    check("лестница ВНИЗ — объёмный PropDoll или колодец stairs_down_iso (шаг 57)",
         down_iso)
     check("лестница ВНИЗ — тайл ДЫРЫ атласа (ряд 26)",
         dungeon._tile_coord(">", 0, 0) == dungeon.TILE_HOLE)

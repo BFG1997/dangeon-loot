@@ -54,7 +54,8 @@ static func spawn_ally(host, rec: Dictionary) -> Dictionary:
     if spr == null:
         var legacy := AnimatedSprite2D.new()
         legacy.sprite_frames = host._make_frames(load(String(rec["sheet"])), fw, fh)
-        legacy.position = Vector2(0, -fh / 2.0 + 3.0)
+        # ШАГ 58 (work4-конвенция): ступни — на Node2D-origin (без +3)
+        legacy.position = Vector2(0, -fh / 2.0)
         legacy.scale = Vector2(1.18, 1.18) if fh <= 32 else Vector2(1.0, 1.0)
         legacy.play("idle_down")
         spr = legacy
@@ -316,11 +317,14 @@ static func move_ally(host, node: Node2D, dirv: Vector2, speed: float,
         return
     FoeNav.slide_move(host, node, dirv, speed * delta)
 
-## ШАГ 47: умное движение союзника к цели. Прямая видимость — прямой шаг
-## со скольжением; между союзником и целью стена — маршрут A* по сетке
-## (как у врагов): союзник ОБХОДИТ стену, а не скребётся об её фасад.
+## ШАГ 47 + ШАГ 58: умное движение союзника к цели. Прямая видимость —
+## прямой шаг со скольжением; между союзником и целью стена — маршрут A*
+## по сетке (как у врагов): союзник ОБХОДИТ стену, а не скребётся об её фасад.
 ## Путь пересчитывается по таймеру REPATH_TICK и при уходе цели
 ## (REPATH_SLIP); пути нет — союзник стоит и не «пилит» стену.
+## ШАГ 58: НЕДОСТИЖИМАЯ цель (пустой путь) перепроверяется раз в
+## FoeNav.NO_PATH_RETRY секунд, а не каждый кадр — A* не дёргается
+## ежекадрово (как и у врагов).
 ## Антизастревание (как у героя, шаг 45): нет продвижения 0.3 с при живой
 ## команде — короткий шаг ПЕРПЕНДИКУЛЯРНО курсу (стороны чередуются)
 ## даёт скольжению тангенциальную составляющую и выталкивает из ниши
@@ -332,8 +336,11 @@ static func ally_move_smart(host, ally: Dictionary, node: Node2D,
         ally.erase("path")   # прямая видимость вернулась — маршрут не нужен
     else:
         ally["path_t"] = maxf(0.0, float(ally.get("path_t", 0.0)) - delta)
+        ally["no_path_t"] = maxf(0.0, float(ally.get("no_path_t", 0.0)) - delta)
         var path: Array = ally.get("path", [])
         var path_goal: Vector2 = ally.get("path_goal", Vector2.INF)
+        if path.is_empty() and float(ally.get("no_path_t", 0.0)) > 0.0:
+            return   # недавно проверяли: недостижимо — не ищем каждый кадр
         if path.is_empty() or float(ally["path_t"]) <= 0.0 \
                         or (path_goal.is_finite() and path_goal.distance_to(goal)
                         > FoeNav.REPATH_SLIP):
@@ -341,8 +348,9 @@ static func ally_move_smart(host, ally: Dictionary, node: Node2D,
             ally["path"] = path
             ally["path_goal"] = goal
             ally["path_t"] = FoeNav.REPATH_TICK
-        if path.is_empty():
-            return   # цель недостижима (за стеной без прохода) — стоим
+            if path.is_empty():
+                ally["no_path_t"] = FoeNav.NO_PATH_RETRY
+                return   # цель недостижима (за стеной без прохода) — стоим
         var wp: Vector2 = path[0]
         dirv = wp - node.position
         if dirv.length() < 0.5:
@@ -385,6 +393,17 @@ static func anim_for(spr, to: Vector2) -> void:
         spr.flip_h = to.x < 0.0
     else:
         spr.play("walk_down" if to.y > 0.0 else "walk_up")
+
+## ШАГ 58: геометрия проходов изменилась (открылась дверь). Союзники не
+## ждут таймеров репаса — маршруты ищутся заново сразу.
+static func notify_nav_changed(host) -> void:
+    if host.get("_minions") == null:
+        return
+    for ally in host._minions:
+        ally.erase("path")
+        ally["path_t"] = 0.0
+        ally["no_path_t"] = 0.0
+        ally["nudge_t"] = 0.0
 
 ## Ближайший живой враг сцены в радиусе radius от точки (через хост).
 static func nearest_enemy(host, from_pos: Vector2, radius: float) -> Dictionary:
